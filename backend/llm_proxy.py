@@ -40,6 +40,23 @@ def extract_gemini_text(data: dict) -> str:
     return result
 
 
+def extract_gemini_grounding_sources(data: dict) -> list[dict[str, str]]:
+    candidates = data.get("candidates") or []
+    grounding = (candidates[0] or {}).get("groundingMetadata") or {} if candidates else {}
+    sources = []
+    seen_urls = set()
+    for chunk in grounding.get("groundingChunks") or []:
+        web = chunk.get("web") or {}
+        url = str(web.get("uri") or "").strip()
+        title = str(web.get("title") or "").strip()
+        if url.startswith("https://") and url not in seen_urls:
+            sources.append({"title": title or url, "url": url})
+            seen_urls.add(url)
+        if len(sources) >= 8:
+            break
+    return sources
+
+
 def call_gemini_rest(
     *,
     api_key: str,
@@ -49,6 +66,7 @@ def call_gemini_rest(
     temperature: float = 0.95,
     max_output_tokens: int = 4096,
     response_mime_type: str | None = None,
+    use_google_search: bool = False,
     budget_sec: float = config.MAX_GENERATION_BUDGET_SEC,
 ) -> dict:
     clean_model = model.strip().removeprefix("models/")
@@ -65,9 +83,17 @@ def call_gemini_rest(
         },
     }
     if system_instruction:
-        payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
+        instruction = system_instruction
+        if use_google_search:
+            instruction += (
+                " Use Google Search when current or changing factual information would materially "
+                "improve the answer; do not search for self-contained or subjective requests."
+            )
+        payload["systemInstruction"] = {"parts": [{"text": instruction}]}
     if response_mime_type:
         payload["generationConfig"]["responseMimeType"] = response_mime_type
+    if use_google_search:
+        payload["tools"] = [{"google_search": {}}]
 
     body = json.dumps(payload).encode("utf-8")
     deadline = time.monotonic() + max(5.0, budget_sec)
@@ -105,6 +131,9 @@ def call_gemini_rest(
                         "model": cand_model,
                         "latencyMs": int((time.perf_counter() - t0) * 1000),
                     }
+                    sources = extract_gemini_grounding_sources(data)
+                    if sources:
+                        res["groundingSources"] = sources
                     if cand_model != clean_model:
                         res["fallbackFrom"] = clean_model
                     return res

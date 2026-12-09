@@ -11,7 +11,6 @@ export const DEFAULT_MODELS = [
 ];
 
 export const ENABLE_WEBGPU = true;
-export const ENABLE_SECONDARY_PACKS = true;
 
 export const LS_KEY = "cl_gemini_api_key";
 export const LS_GROQ_KEY = "cl_groq_api_key";
@@ -22,13 +21,15 @@ export const LS_LANG = "cl_lang";
 export const LS_THEME = "cl_theme";
 export const LS_RUNS = "cl_saved_runs_v1";
 export const LS_TUTORIAL = "cl_tutorial_seen";
-export const LS_LICENSE = "cl_pro_license";
-export const LS_BRAND = "cl_white_label";
-export const LS_SUB_TOKEN = "cl_sub_token";
 export const LS_SIMPLE_MODE = "cl_advanced_open";
 export const LS_HERO_DISMISSED = "cl_hero_dismissed";
 export const LS_METRICS = "cl_metrics";
 export const LS_TRIAL_TOKEN = "cl_trial_token";
+export const LS_WEB_SEARCH = "cl_web_search";
+export const LS_WEBLLM_MODEL = "cl_webllm_model";
+export const LS_WEBLLM_MANUAL = "cl_webllm_manual";
+
+const savedLanguage = safeStorageGetWithLegacy(LS_LANG, "hc_lang", "");
 
 export const $ = (id) => document.getElementById(id);
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -72,7 +73,11 @@ export function safeStorageRemove(key) {
 }
 
 export const state = {
-  lang: safeStorageGetWithLegacy(LS_LANG, "hc_lang") === "en" ? "en" : "ar",
+  lang: savedLanguage === "en" || savedLanguage === "ar"
+    ? savedLanguage
+    : document.documentElement.lang === "ar"
+      ? "ar"
+      : "en",
   theme: safeStorageGetWithLegacy(LS_THEME, "hc_theme") || (window.matchMedia?.("(prefers-color-scheme: light)").matches ? "light" : "dark"),
   templateId: (() => {
     const saved = safeStorageGet(LS_TEMPLATE, "startup");
@@ -86,22 +91,9 @@ export const state = {
   backendAvailable: true,
   hasServerKey: false,
   serverRunsEnabled: false,
-  proGateEnabled: false,
-  proUnlocked: false,
-  licenseKey: safeStorageGet(LS_LICENSE, ""),
-  whiteLabel: safeStorageGet(LS_BRAND, "Council Lab"),
-  subscriptionToken: safeStorageGet(LS_SUB_TOKEN, ""),
-  subscription: {
-    active: false,
-    creditsBalance: 0,
-    remaining: 0,
-    quota: 25,
-    isWhitelabel: false,
-    starterPackUrl: "",
-    founderPackUrl: "",
-    checkoutUrl: "",
-    allowDemoSubscribe: false,
-  },
+  webgpuProfile: null,
+  webllmModelAuto: true,
+  webSearchEnabled: safeStorageGet(LS_WEB_SEARCH, "false") === "true",
   trial: {
     enabled: false,
     token: safeStorageGet(LS_TRIAL_TOKEN, ""),

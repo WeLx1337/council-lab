@@ -26,8 +26,6 @@ const ALLOWED_METRICS = new Set([
   "briefs_generated",
   "share_links_copied",
   "png_cards_exported",
-  "pro_modal_opened",
-  "demo_subscribed",
   "sample_watched",
   "arena_run",
 ]);
@@ -466,6 +464,7 @@ async function callGeminiEdge({
   temperature = 0.95,
   maxOutputTokens = 4096,
   responseMimeType = null,
+  useGoogleSearch = false,
 }) {
   const cleanModel = String(model || "gemini-2.5-flash-lite").trim().replace(/^models\//, "");
   let candidates = [cleanModel, ...FALLBACK_MODELS.filter((m) => m !== cleanModel)];
@@ -481,11 +480,15 @@ async function callGeminiEdge({
     },
   };
   if (systemInstruction) {
-    payload.systemInstruction = { parts: [{ text: String(systemInstruction) }] };
+    const instruction = String(systemInstruction) + (useGoogleSearch
+      ? " Use Google Search when current or changing factual information would materially improve the answer; do not search for self-contained or subjective requests."
+      : "");
+    payload.systemInstruction = { parts: [{ text: instruction }] };
   }
   if (responseMimeType) {
     payload.generationConfig.responseMimeType = responseMimeType;
   }
+  if (useGoogleSearch) payload.tools = [{ google_search: {} }];
 
   let lastStatus = 502;
   let lastErr = "Upstream Gemini call failed.";
@@ -531,7 +534,21 @@ async function callGeminiEdge({
         lastErr = "Model returned empty text.";
         continue;
       }
+      const groundingChunks = data?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+      const seenUrls = new Set();
+      const groundingSources = groundingChunks
+        .map((chunk) => ({
+          title: String(chunk?.web?.title || chunk?.web?.uri || "").trim(),
+          url: String(chunk?.web?.uri || "").trim(),
+        }))
+        .filter((source) => {
+          if (!source.url.startsWith("https://") || seenUrls.has(source.url)) return false;
+          seenUrls.add(source.url);
+          return true;
+        })
+        .slice(0, 8);
       const out = { text, model: cand, latencyMs: Date.now() - t0 };
+      if (groundingSources.length) out.groundingSources = groundingSources;
       if (cand !== cleanModel) out.fallbackFrom = cleanModel;
       return { ok: true, data: out };
     }
@@ -640,16 +657,7 @@ export async function onRequest(context) {
         guestTrialSessions: trialCfg.sessionsTotal,
         guestTrialCallsPerSession: trialCfg.callsPerSession,
         webgpuEnabled: true,
-        secondaryPacksEnabled: true,
         serverRunsEnabled: false,
-        proGateEnabled: false,
-        starterPackCredits: 25,
-        founderPackCredits: 100,
-        starterPackUrl: env.STARTER_PACK_URL || "",
-        founderPackUrl: env.FOUNDER_PACK_URL || "",
-        subscriptionCheckoutUrl: env.SUBSCRIPTION_CHECKOUT_URL || "",
-        subscriptionMonthlyQuota: 25,
-        allowDemoSubscribe: false,
         sponsorText: env.SPONSOR_BANNER_TEXT || "",
         sponsorUrl: env.SPONSOR_BANNER_URL || "",
       });
@@ -663,20 +671,6 @@ export async function onRequest(context) {
       const tok = resolveTrialToken(url.searchParams.get("trialToken") || "");
       const status = await getTrialStatus(tok, ipHash, env, trialCfg);
       return jsonResponse(200, { enabled: trialCfg.enabled, ...status });
-    }
-
-    if (path === "/api/subscription/status") {
-      return jsonResponse(200, {
-        active: false,
-        creditsBalance: 0,
-        remaining: 0,
-        isWhitelabel: false,
-        checkoutUrl: env.SUBSCRIPTION_CHECKOUT_URL || "",
-        starterPackUrl: env.STARTER_PACK_URL || "",
-        founderPackUrl: env.FOUNDER_PACK_URL || "",
-        monthlyQuota: 25,
-        allowDemoSubscribe: false,
-      });
     }
 
     if (path === "/api/runs") {
@@ -820,10 +814,6 @@ export async function onRequest(context) {
       return jsonResponse(200, { ok: true, trial: res.trial }, headers);
     }
 
-    if (path === "/api/verify-license") {
-      return jsonResponse(200, { valid: true, tier: "pro", isWhitelabel: true, message: "Open Preview mode active." });
-    }
-
     if (path === "/api/test-key") {
       const provider = String(body.provider || "gemini").toLowerCase();
       if (provider === "groq") {
@@ -893,6 +883,7 @@ export async function onRequest(context) {
         temperature: body.temperature,
         maxOutputTokens: body.maxOutputTokens,
         responseMimeType: body.responseMimeType,
+        useGoogleSearch: Boolean(body.useGoogleSearch),
       });
 
       if (!out.ok) {

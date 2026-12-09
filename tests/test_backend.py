@@ -4,19 +4,17 @@ from __future__ import annotations
 
 import email.parser
 import gzip
-import hashlib
-import hmac
 import io
 import json
 import socket
 import tempfile
-import threading
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from backend import billing, config, security
-from backend.handler import CouncilHandler, process_billing_webhook
+from backend.handler import CouncilHandler
+from backend.llm_proxy import call_gemini_rest, extract_gemini_grounding_sources
 
 
 class _FakeRequest:
@@ -68,7 +66,7 @@ def invoke_handler(method: str, path: str, body: dict | str | None = None, heade
     return status_code, resp_headers, resp_body
 
 
-class SecurityAndBillingTests(unittest.TestCase):
+class SecurityTests(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp_dir = tempfile.TemporaryDirectory()
         self.db_path = Path(self.tmp_dir.name) / "test_billing.db"
@@ -113,79 +111,51 @@ class SecurityAndBillingTests(unittest.TestCase):
         with patch.object(config, "TRUST_PROXY_HEADERS", True):
             self.assertEqual(security.resolve_client_ip(headers, "203.0.113.5"), "9.9.9.9")
 
-    def test_stripe_signature_replay_and_multi_v1(self) -> None:
-        secret = "whsec_test_123"
-        body = b'{"type":"checkout.session.completed"}'
-        now = 1_700_000_000
-        sig_good = hmac.new(secret.encode(), f"{now}.".encode() + body, hashlib.sha256).hexdigest()
 
-        header_multi = f"t={now},v1=deadbeef,v1={sig_good}"
-        self.assertTrue(security.verify_stripe_signature(body, header_multi, secret, tolerance_sec=300, now=now + 60))
-        self.assertFalse(security.verify_stripe_signature(body, header_multi, secret, tolerance_sec=300, now=now + 601))
-        self.assertFalse(security.verify_stripe_signature(b"{}", header_multi, secret, tolerance_sec=300, now=now + 10))
+class GeminiGroundingTests(unittest.TestCase):
+    def test_search_is_opt_in_and_grounding_sources_are_extracted(self) -> None:
+        response_data = {
+            "candidates": [{
+                "content": {"parts": [{"text": "Answer"}]},
+                "groundingMetadata": {"groundingChunks": [
+                    {"web": {"title": "Source", "uri": "https://example.com/article"}},
+                    {"web": {"title": "Unsafe", "uri": "javascript:alert(1)"}},
+                    {"web": {"title": "Duplicate", "uri": "https://example.com/article"}},
+                ]},
+            }],
+        }
 
-    def test_atomic_credit_reservation_prevents_over_spend_under_concurrency(self) -> None:
-        sub = billing.upsert_subscriber(email="race@test.dev", monthly_quota=5, db_path=self.db_path)
-        token = sub["token"]
-        results: list[str] = []
-        lock = threading.Lock()
+        class FakeResponse:
+            def __enter__(self):
+                return self
 
-        def worker() -> None:
-            _, status = billing.reserve_subscriber_credit(token, db_path=self.db_path)
-            with lock:
-                results.append(status)
+            def __exit__(self, *_args):
+                return False
 
-        threads = [threading.Thread(target=worker) for _ in range(15)]
-        for th in threads:
-            th.start()
-        for th in threads:
-            th.join()
+            def read(self):
+                return json.dumps(response_data).encode("utf-8")
 
-        self.assertEqual(results.count("ok"), 5)
-        self.assertEqual(results.count("quota_exceeded"), 10)
-        final = billing.get_subscriber(token=token, db_path=self.db_path)
-        self.assertEqual(final["used_this_period"], 5)
-        self.assertEqual(final["remaining"], 0)
-
-        refunded = billing.refund_subscriber_credit(token, db_path=self.db_path)
-        self.assertEqual(refunded["remaining"], 1)
-
-    def test_webhook_null_customer_details_and_delete_no_phantom_row(self) -> None:
-        with patch.object(config, "BILLING_DB_PATH", self.db_path):
-            process_billing_webhook(
-                {
-                    "type": "checkout.session.completed",
-                    "data": {
-                        "object": {
-                            "id": "cs_1",
-                            "subscription": "sub_stripe_1",
-                            "customer_email": "buyer@example.com",
-                            "customer_details": None,
-                            "status": "paid",
-                        }
-                    },
-                }
+        with patch("backend.llm_proxy.urllib.request.urlopen", return_value=FakeResponse()) as urlopen:
+            result = call_gemini_rest(
+                api_key="test-key",
+                model="gemini-2.5-flash-lite",
+                contents=[],
+                system_instruction="Answer the question.",
+                use_google_search=True,
+                budget_sec=5,
             )
-            sub = billing.get_subscriber(email="buyer@example.com", db_path=self.db_path)
-            self.assertIsNotNone(sub)
-            self.assertEqual(sub["status"], "active")
 
-            process_billing_webhook(
-                {
-                    "type": "customer.subscription.deleted",
-                    "data": {"object": {"id": "sub_unknown_999"}},
-                }
-            )
-            self.assertIsNone(billing.get_subscriber(email="", token="", db_path=self.db_path))
-
-            process_billing_webhook(
-                {
-                    "type": "customer.subscription.deleted",
-                    "data": {"object": {"id": "sub_stripe_1"}},
-                }
-            )
-            sub_after = billing.get_subscriber(email="buyer@example.com", db_path=self.db_path)
-            self.assertEqual(sub_after["status"], "canceled")
+        sent_payload = json.loads(urlopen.call_args.args[0].data)
+        self.assertEqual(sent_payload["tools"], [{"google_search": {}}])
+        self.assertIn("Use Google Search", sent_payload["systemInstruction"]["parts"][0]["text"])
+        self.assertEqual(result["groundingSources"], [{
+            "title": "Source",
+            "url": "https://example.com/article",
+        }])
+        self.assertEqual(
+            extract_gemini_grounding_sources({"candidates": response_data["candidates"]}),
+            result["groundingSources"],
+        )
 
 
 class HTTPIntegrationTests(unittest.TestCase):
@@ -200,6 +170,25 @@ class HTTPIntegrationTests(unittest.TestCase):
     def tearDown(self) -> None:
         self.db_patch.stop()
         self.tmp_dir.cleanup()
+
+    def test_generate_route_forwards_optional_google_search(self) -> None:
+        sources = [{"title": "Source", "url": "https://example.com"}]
+        with patch("backend.handler.call_gemini_rest", return_value={
+            "text": "Answer",
+            "model": "gemini-2.5-flash-lite",
+            "latencyMs": 1,
+            "groundingSources": sources,
+        }) as call_gemini:
+            status, _, raw = invoke_handler("POST", "/api/generate", {
+                "apiKey": "test-key",
+                "contents": [],
+                "useGoogleSearch": True,
+            })
+
+        self.assertEqual(status, 200)
+        call_gemini.assert_called_once()
+        self.assertTrue(call_gemini.call_args.kwargs["use_google_search"])
+        self.assertEqual(json.loads(raw)["groundingSources"], sources)
 
     def test_security_headers_csp_and_static_gzip(self) -> None:
         status, hdrs, raw = invoke_handler("GET", "/aiEngine.js", headers={"Accept-Encoding": "gzip"})
@@ -221,46 +210,24 @@ class HTTPIntegrationTests(unittest.TestCase):
             self.assertEqual(status_ok, 200)
             self.assertIn("metrics", json.loads(data))
 
-    def test_email_lookup_blocked_without_admin_and_demo_tokens_isolated(self) -> None:
-        with patch.object(config, "ALLOW_DEMO_SUBSCRIBE", True), patch.object(config, "DEMO_RPM_LIMIT", 5):
-            s1, _, d1 = invoke_handler("POST", "/api/subscription/demo-activate", {})
-            s2, _, d2 = invoke_handler("POST", "/api/subscription/demo-activate", {})
-            self.assertEqual(s1, 200)
-            self.assertEqual(s2, 200)
-            tok1 = json.loads(d1)["token"]
-            tok2 = json.loads(d2)["token"]
-            self.assertNotEqual(tok1, tok2)
+    def test_subscription_and_license_endpoints_are_removed(self) -> None:
+        routes = (
+            ("GET", "/api/subscription/status"),
+            ("POST", "/api/subscription/lookup"),
+            ("POST", "/api/subscription/demo-activate"),
+            ("POST", "/api/admin/subscribers"),
+            ("POST", "/api/webhooks/billing"),
+            ("POST", "/api/verify-license"),
+        )
+        for method, path in routes:
+            status, _, _ = invoke_handler(method, path, {} if method == "POST" else None)
+            self.assertEqual(status, 404, path)
 
-            sl_bad, _, _ = invoke_handler("POST", "/api/subscription/lookup", {"email": json.loads(d1)["subscriber"]["email"]})
-            self.assertEqual(sl_bad, 403)
-
-            sl_ok, _, dl_ok = invoke_handler("POST", "/api/subscription/lookup", {"token": tok1})
-            self.assertEqual(sl_ok, 200)
-            self.assertEqual(json.loads(dl_ok)["token"], tok1)
-
-    def test_server_side_pro_gating_on_generate(self) -> None:
-        with patch.object(config, "REQUIRE_PRO_LICENSE", True), patch.object(config, "PRO_LICENSE_KEYS", {"VALID-PRO"}):
-            s_deny, _, _ = invoke_handler(
-                "POST",
-                "/api/generate",
-                {"apiKey": "fake-byok", "templateId": "saas_pricing", "contents": []},
-            )
-            self.assertEqual(s_deny, 403)
-
-            with patch("backend.handler.call_gemini_rest", return_value={"text": "OK", "model": "mock", "latencyMs": 10}):
-                s_free, _, _ = invoke_handler(
-                    "POST",
-                    "/api/generate",
-                    {"apiKey": "fake-byok", "templateId": "startup", "contents": []},
-                )
-                self.assertEqual(s_free, 200)
-
-                s_pro, _, _ = invoke_handler(
-                    "POST",
-                    "/api/generate",
-                    {"apiKey": "fake-byok", "templateId": "saas_pricing", "licenseKey": "VALID-PRO", "contents": []},
-                )
-                self.assertEqual(s_pro, 200)
+        status, _, data = invoke_handler("GET", "/api/config")
+        self.assertEqual(status, 200)
+        config_data = json.loads(data)
+        self.assertNotIn("proGateEnabled", config_data)
+        self.assertNotIn("subscriptionCheckoutUrl", config_data)
 
     def test_invalid_content_length_returns_400(self) -> None:
         s, _, _ = invoke_handler("POST", "/api/metrics", body="{}", headers={"Content-Length": "notanumber"})
@@ -291,7 +258,14 @@ class HTTPIntegrationTests(unittest.TestCase):
 
         missing: list[tuple[str, str]] = []
         templates_txt = (static_dir / "templates.js").read_text(encoding="utf-8")
+        render_txt = (static_dir / "render.js").read_text(encoding="utf-8")
+        language_txt = (static_dir / "language.js").read_text(encoding="utf-8")
         self.assertNotIn("dialogue_illusion", templates_txt)
+        self.assertNotIn("pro: true", templates_txt)
+        self.assertNotIn("secondary: true", templates_txt)
+        self.assertIn("const visibleTemplates = TEMPLATES;", render_txt)
+        self.assertIn("navigator.languages", language_txt)
+        self.assertLess(html.index('<script src="./language.js">'), html.index('<script type="module" src="./app.js'))
         for js_file in static_dir.glob("*.js"):
             txt = js_file.read_text(encoding="utf-8")
             self.assertNotIn("Dialogue Lab", txt, f"Found Dialogue Lab in {js_file.name}")
@@ -300,13 +274,13 @@ class HTTPIntegrationTests(unittest.TestCase):
                     missing.append((js_file.name, match))
         self.assertEqual(missing, [], f"Missing HTML IDs referenced in JS: {missing}")
 
-        for route in ("/", "/index.html", "/styles.css", "/app.js", "/aiEngine.js", "/i18n.js", "/state.js", "/prompts.js", "/render.js", "/templates.js", "/shareCard.js", "/api/config", "/api/trial/status", "/health"):
+        for route in ("/", "/index.html", "/styles.css", "/app.js", "/aiEngine.js", "/i18n.js", "/state.js", "/language.js", "/prompts.js", "/render.js", "/templates.js", "/shareCard.js", "/api/config", "/api/trial/status", "/health"):
             status, _, _ = invoke_handler("GET", route)
             self.assertEqual(status, 200, f"GET {route} failed with {status}")
 
-        # Verify v3.0 branding, model IDs, and Secondary Packs flags
+        # Verify v3.0 branding and model IDs.
         self.assertIn("gemini-2.5-flash-lite", config.FALLBACK_MODELS)
-        self.assertEqual(config.CURATED_FREE_PRO_MODELS[0][0], "gemini-2.5-flash-lite")
+        self.assertEqual(config.CURATED_MODELS[0][0], "gemini-2.5-flash-lite")
         self.assertNotIn("headspace", templates_txt.lower())
         self.assertNotIn("headspace", html.lower())
         root_dir = Path(__file__).resolve().parent.parent
@@ -389,45 +363,6 @@ class HTTPIntegrationTests(unittest.TestCase):
                 tokens.add(json.loads(raw)["trial"]["trialToken"])
             self.assertEqual(len(tokens), 4)
 
-    def test_credit_pack_webhooks_non_expiring_and_additive(self) -> None:
-        with patch.object(config, "BILLING_DB_PATH", self.db_path):
-            # 1) Stripe Starter Pack ($9 -> 25 credits, non-whitelabel)
-            process_billing_webhook(
-                {
-                    "type": "checkout.session.completed",
-                    "data": {
-                        "object": {
-                            "id": "cs_starter",
-                            "customer_email": "founder@riyadh.sa",
-                            "amount_total": 900,
-                            "payment_intent": "pi_1",
-                        }
-                    },
-                }
-            )
-            sub1 = billing.get_subscriber(email="founder@riyadh.sa", db_path=self.db_path)
-            self.assertIsNotNone(sub1)
-            self.assertEqual(sub1["credits_balance"], config.STARTER_PACK_CREDITS)
-            self.assertEqual(sub1["is_whitelabel"], 0)
-
-            # 2) LemonSqueezy Founder Pack top-up (+100 credits, enables white-label)
-            process_billing_webhook(
-                {
-                    "meta": {"event_name": "order_created", "custom_data": {}},
-                    "data": {
-                        "id": "ord_999",
-                        "attributes": {
-                            "user_email": "founder@riyadh.sa",
-                            "total": 2500,
-                            "first_order_item": {"product_name": "Council Lab", "variant_name": "Founder Pack"},
-                        },
-                    },
-                }
-            )
-            sub2 = billing.get_subscriber(email="founder@riyadh.sa", db_path=self.db_path)
-            self.assertEqual(sub2["credits_balance"], config.STARTER_PACK_CREDITS + config.FOUNDER_PACK_CREDITS)
-            self.assertEqual(sub2["is_whitelabel"], 1)
-
     def test_token_scoped_user_runs_isolation(self) -> None:
         with patch.object(config, "ALLOW_SERVER_RUNS", False):
             # Unauthenticated -> local-only fallback flags
@@ -438,25 +373,24 @@ class HTTPIntegrationTests(unittest.TestCase):
             self.assertEqual(spu, 200)
             self.assertTrue(json.loads(dpu)["clientOnly"])
 
-            # Create two distinct tokens (User A subscriber, User B guest trial)
-            sub_a = billing.upsert_subscriber(email="a@test.dev", add_credits=25, db_path=self.db_path)
-            tok_a = sub_a["token"]
             with patch.object(config, "ALLOW_GUEST_TRIAL", True), patch.object(config, "DEFAULT_API_KEY", "srv"):
-                _, _, dt = invoke_handler("POST", "/api/trial/start-session", {})
-                tok_b = json.loads(dt)["trial"]["trialToken"]
+                _, _, da = invoke_handler("POST", "/api/trial/start-session", {})
+                _, _, db = invoke_handler("POST", "/api/trial/start-session", {})
+                tok_a = json.loads(da)["trial"]["trialToken"]
+                tok_b = json.loads(db)["trial"]["trialToken"]
 
-            # Save run under User A
+            # Save run under User A's trial token
             s_save, _, d_save = invoke_handler(
                 "POST",
                 "/api/runs",
                 {"id": "run_alpha", "title": "Saudi SaaS Pricing", "messages": [{"text": "Hi"}], "verdict": {"headline": "Go"}},
-                headers={"X-Subscription-Token": tok_a},
+                headers={"X-Trial-Token": tok_a},
             )
             self.assertEqual(s_save, 200)
             self.assertTrue(json.loads(d_save)["cloudSynced"])
 
             # User A sees run_alpha; User B does NOT
-            _, _, da_list = invoke_handler("GET", "/api/runs", headers={"X-Subscription-Token": tok_a})
+            _, _, da_list = invoke_handler("GET", "/api/runs", headers={"X-Trial-Token": tok_a})
             self.assertEqual([r["id"] for r in json.loads(da_list)["runs"]], ["run_alpha"])
             _, _, db_list = invoke_handler("GET", "/api/runs", headers={"Cookie": f"cl_trial_token={tok_b}"})
             self.assertEqual(json.loads(db_list)["runs"], [])
@@ -469,7 +403,7 @@ class HTTPIntegrationTests(unittest.TestCase):
             self.assertFalse(json.loads(db_del)["deleted"])
 
             # User A still has and can delete run_alpha
-            sa_del, _, da_del = invoke_handler("DELETE", "/api/runs/run_alpha", headers={"X-Subscription-Token": tok_a})
+            sa_del, _, da_del = invoke_handler("DELETE", "/api/runs/run_alpha", headers={"X-Trial-Token": tok_a})
             self.assertEqual(sa_del, 200)
             self.assertTrue(json.loads(da_del)["deleted"])
 

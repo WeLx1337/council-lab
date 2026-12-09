@@ -2,7 +2,7 @@
  * DOM rendering, incremental chat/Q&A updates, and accessible modal focus management.
  */
 
-import { $, ENABLE_SECONDARY_PACKS, esc, state, t } from "./state.js";
+import { $, esc, state, t } from "./state.js";
 import { ARCHETYPES, TEMPLATES, archById, templateById } from "./templates.js";
 
 const FOCUSABLE_SEL = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -29,6 +29,22 @@ function handleModalKeydown(e) {
       first.focus();
     }
   }
+}
+
+function groundingSourcesHtml(sources) {
+  const links = (Array.isArray(sources) ? sources : [])
+    .filter((source) => {
+      try {
+        return ["https:", "http:"].includes(new URL(source?.url).protocol);
+      } catch {
+        return false;
+      }
+    })
+    .slice(0, 8)
+    .map((source) => `<a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer">${esc(source.title || source.url)}</a>`);
+  return links.length
+    ? `<div class="grounding-sources muted"><strong>${esc(t("webSearchSources"))}:</strong> ${links.join(" · ")}</div>`
+    : "";
 }
 
 document.addEventListener("keydown", handleModalKeydown);
@@ -98,15 +114,14 @@ export function getVoicesConfig() {
 
 export function renderTemplatesUI() {
   const lang = state.lang;
-  const visibleTemplates = TEMPLATES.filter((tpl) => ENABLE_SECONDARY_PACKS || !tpl.secondary);
+  const visibleTemplates = TEMPLATES;
   const activeTpl = templateById(state.templateId);
   $("templateBadge").textContent = activeTpl[lang].badge;
   $("templateDesc").textContent = activeTpl[lang].desc;
 
   $("templatePills").innerHTML = visibleTemplates
     .map((tpl) => {
-      const proChip = tpl.pro ? `<span class="pro-chip">PRO</span>` : "";
-      return `<button class="tpl-pill ${tpl.id === state.templateId ? "active" : ""}" type="button" data-tpl="${tpl.id}">${esc(tpl[lang].name)}${proChip}</button>`;
+      return `<button class="tpl-pill ${tpl.id === state.templateId ? "active" : ""}" type="button" data-tpl="${tpl.id}">${esc(tpl[lang].name)}</button>`;
     })
     .join("");
 
@@ -201,6 +216,7 @@ function buildMessageHtml(m) {
         <span>${esc(m.archName)} &middot; ${esc(m.model)}${latencyTag}</span>
       </div>
       <div class="thought-body" dir="auto">${esc(m.text)}</div>
+      ${groundingSourcesHtml(m.groundingSources)}
     </div>`;
 }
 
@@ -356,7 +372,7 @@ export function renderVerdict() {
     .map(
       (f) => `
       <div class="followup-q" dir="auto">Q → ${esc(f.targetLabel)}: ${esc(f.question)}</div>
-      <div class="followup-a" dir="auto"><strong>${esc(f.targetLabel)}</strong> <span class="muted">(${esc(f.model)})</span>\n${esc(f.answer)}</div>`
+      <div class="followup-a" dir="auto"><strong>${esc(f.targetLabel)}</strong> <span class="muted">(${esc(f.model)})</span>\n${esc(f.answer)}${groundingSourcesHtml(f.groundingSources)}</div>`
     )
     .join("");
 
@@ -378,6 +394,7 @@ export function renderVerdict() {
       <div class="report-card">
         <h3>${esc(t("briefVerdictTitle"))}</h3>
         <div class="verdict-callout"><strong>${esc(v.headline || "")}</strong><p class="mt-xs">${esc(v.finalDecision || "")}</p></div>
+        ${groundingSourcesHtml(v.groundingSources)}
       </div>
 
       <div class="report-card">

@@ -48,8 +48,6 @@ export function exportVerdictPngCard({
   topic,
   lang = "en",
   theme = "dark",
-  brandName = "Council Lab",
-  isWhitelabel = false,
 }) {
   const W = 1200;
   const H = 675;
@@ -102,10 +100,9 @@ export function exportVerdictPngCard({
   const contentW = W - 164;
 
   const defaultBrand = isRtl ? "مختبر المجلس" : "Council Lab";
-  const safeBrand = isWhitelabel ? String(brandName || defaultBrand).slice(0, 36) : defaultBrand;
   ctx.fillStyle = pal.primary;
   ctx.font = `800 18px ${fontFam}`;
-  ctx.fillText(isRtl ? safeBrand : safeBrand.toUpperCase(), xEdge, 88, contentW);
+  ctx.fillText(isRtl ? defaultBrand : defaultBrand.toUpperCase(), xEdge, 88, contentW);
 
   ctx.fillStyle = pal.muted;
   ctx.font = `600 16px ${fontFam}`;
@@ -179,11 +176,7 @@ export function exportVerdictPngCard({
   ctx.fillStyle = pal.muted;
   ctx.font = `600 13px ${fontFam}`;
   ctx.textAlign = isRtl ? "right" : "left";
-  const footerText = isWhitelabel
-    ? isRtl
-      ? `تم الإنشاء عبر ${safeBrand}`
-      : `Generated with ${safeBrand}`
-    : isRtl
+  const footerText = isRtl
     ? "مدعوم عبر مختبر المجلس · Council Lab"
     : "Powered by Council Lab";
   ctx.fillText(footerText, xEdge, H - 60, contentW);

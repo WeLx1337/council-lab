@@ -3,6 +3,7 @@ import {
   UnifiedAIEngine,
   WEBLLM_MODELS,
   detectWebGPUSupport,
+  recommendWebLLMModel,
 } from "./aiEngine.js";
 import { I18N, TOUR_STEPS } from "./i18n.js";
 import {
@@ -36,23 +37,22 @@ import {
 import { exportVerdictPngCard } from "./shareCard.js";
 import {
   $,
-  ENABLE_SECONDARY_PACKS,
   ENABLE_WEBGPU,
-  LS_BRAND,
   LS_CLOUD_PROV,
   LS_ENGINE_MODE,
   LS_GROQ_KEY,
   LS_HERO_DISMISSED,
   LS_KEY,
   LS_LANG,
-  LS_LICENSE,
   LS_METRICS,
   LS_RUNS,
   LS_SIMPLE_MODE,
-  LS_SUB_TOKEN,
   LS_TEMPLATE,
   LS_THEME,
   LS_TRIAL_TOKEN,
+  LS_WEB_SEARCH,
+  LS_WEBLLM_MANUAL,
+  LS_WEBLLM_MODEL,
   LS_TUTORIAL,
   esc,
   getLocalRuns,
@@ -131,7 +131,6 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
   function encodeShareBrief(verdict, topic) {
     const payload = {
       topic: String(topic || "").slice(0, 220),
-      brand: state.whiteLabel || "Council Lab",
       v: {
         headline: verdict.headline || "",
         finalDecision: verdict.finalDecision || "",
@@ -278,32 +277,31 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     return val === "match" ? state.lang : val;
   }
 
-  function getEngineApiConfig(extra = {}) {
+  function getEngineApiConfig() {
+    const cloudProvider = $("cloudProviderSelect")?.value || state.cloudProvider || "gemini";
     return {
       geminiKey: state.apiKey.trim(),
       groqKey: state.groqKey.trim(),
-      subscriptionToken: state.subscriptionToken.trim(),
       trialToken: (state.trial?.token || "").trim(),
-      licenseKey: state.licenseKey.trim(),
-      templateId: extra.templateId ?? state.templateId,
-      feature: extra.feature ?? (templateById(state.templateId).pro ? "pro_pack" : ""),
-      cloudProvider: $("cloudProviderSelect")?.value || state.cloudProvider || "gemini",
+      cloudProvider,
       groqModel: $("groqModelSelect")?.value || GROQ_MODELS[0].id,
       groqEndpoint: $("groqEndpointInput")?.value.trim(),
       batchedGeminiModel: $("batchedGeminiModelSelect")?.value || "gemini-2.5-flash-lite",
+      webSearchEnabled: state.webSearchEnabled && state.engineMode !== "browser-webllm" && cloudProvider === "gemini",
     };
   }
 
-  function isWhitelabelAllowed() {
-    if (!state.proGateEnabled) return true;
-    if (state.licenseKey && state.proUnlocked) return true;
-    return Boolean(state.subscription?.active && state.subscription?.isWhitelabel);
+  function updateRecommendedWebLLMModel() {
+    if (!state.webllmModelAuto || !state.webgpuProfile?.supported) return;
+    const modelId = recommendWebLLMModel(state.webgpuProfile, getAiLanguage());
+    $("webllmModelSelect").value = modelId;
+    const model = WEBLLM_MODELS.find((item) => item.id === modelId);
+    $("webllmRecommendation").textContent = `${t("webllmRecommendation")}: ${model?.label || modelId}`;
   }
 
   function getRunAuthHeaders(extra = {}) {
     const headers = { ...extra };
-    if (state.subscriptionToken) headers["X-Subscription-Token"] = state.subscriptionToken;
-    else if (state.trial?.token) headers["X-Trial-Token"] = state.trial.token;
+    if (state.trial?.token) headers["X-Trial-Token"] = state.trial.token;
     return headers;
   }
 
@@ -311,7 +309,6 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     const tr = state.trial || {};
     const cfg = getEngineApiConfig();
     const hasOwnKey = cfg.cloudProvider === "groq" ? Boolean(cfg.groqKey) : Boolean(cfg.geminiKey);
-    const isSub = Boolean(state.subscription?.active && state.subscriptionToken);
     const pill = $("trialHeaderPill");
     const heroBtn = $("btnQuickStartFree");
     const startBtn = $("btnStart");
@@ -319,18 +316,13 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     const heroStatus = $("trialHeroStatus");
     const rem = tr.sessionsRemaining ?? 0;
     const total = tr.sessionsTotal ?? 2;
-    const subCredits = state.subscription?.creditsBalance ?? state.subscription?.remaining ?? 0;
     const isAr = state.lang === "ar";
     const isLocalWebllm = ENABLE_WEBGPU && state.engineMode === "browser-webllm";
 
-    if (hasOwnKey || isSub || isLocalWebllm) {
+    if (hasOwnKey || isLocalWebllm) {
       if (pill) {
         pill.className = "trial-pill";
-        pill.textContent = isSub
-          ? isAr
-            ? `✨ ${subCredits} نقطة`
-            : `✨ ${subCredits} Credits`
-          : isLocalWebllm
+        pill.textContent = isLocalWebllm
           ? isAr
             ? "🧠 ذكاء محلي"
             : "🧠 Local AI"
@@ -366,8 +358,8 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
           ? `⚡ ابدأ جلسة مجانية (${rem}/${total})`
           : `⚡ Start Free Session (${rem}/${total})`
         : isAr
-        ? "🔑 أضف مفتاحك أو اشحن رصيداً"
-        : "🔑 Add Key or Get Credits";
+        ? "🔑 أضف مفتاحك أو استخدم الذكاء المحلي"
+        : "🔑 Add your key or use In-Browser AI";
 
     if (pill) {
       pill.classList.remove("hidden");
@@ -392,66 +384,6 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     updateKeyStatusUI();
   }
 
-  function isProLocked() {
-    return state.proGateEnabled && !state.proUnlocked;
-  }
-
-  function updateSubscriptionUI() {
-    const sub = state.subscription || {};
-    const isSub = Boolean(sub.active && state.subscriptionToken);
-    const credits = sub.creditsBalance ?? sub.remaining ?? 0;
-    const isAr = state.lang === "ar";
-    $("subBadgePill").textContent = isSub
-      ? isAr
-        ? `✨ مفعل · ${credits} نقطة`
-        : `✨ Active · ${credits} credits`
-      : isAr
-      ? "مجاني / مفتاحك"
-      : "Free / BYOK";
-    $("btnProModal").textContent = isSub
-      ? isAr
-        ? `💎 ${credits} نقطة`
-        : `💎 ${credits} Credits`
-      : t("proBtn");
-    const showCommercialBtn = Boolean(
-      isSub ||
-        state.proGateEnabled ||
-        sub.checkoutUrl ||
-        sub.starterPackUrl ||
-        sub.founderPackUrl ||
-        sub.allowDemoSubscribe
-    );
-    $("btnProModal").classList.toggle("hidden", !showCommercialBtn);
-    $("btnLogoutSub").classList.toggle("hidden", !isSub);
-    $("btnDemoSubscribe").classList.toggle("hidden", isSub || !sub.allowDemoSubscribe);
-    if ($("btnStarterCheckout")) {
-      if (sub.starterPackUrl) {
-        $("btnStarterCheckout").href = sub.starterPackUrl;
-        $("btnStarterCheckout").classList.remove("hidden");
-      } else {
-        $("btnStarterCheckout").classList.add("hidden");
-      }
-    }
-    if ($("btnFounderCheckout")) {
-      if (sub.founderPackUrl) {
-        $("btnFounderCheckout").href = sub.founderPackUrl;
-        $("btnFounderCheckout").classList.remove("hidden");
-      } else {
-        $("btnFounderCheckout").classList.add("hidden");
-      }
-    }
-    if (sub.checkoutUrl && !isSub && !sub.starterPackUrl && !sub.founderPackUrl) {
-      $("btnSubCheckout").href = sub.checkoutUrl;
-      $("btnSubCheckout").classList.remove("hidden");
-    } else {
-      $("btnSubCheckout").classList.add("hidden");
-    }
-    if ($("whiteLabelFieldWrap")) {
-      $("whiteLabelFieldWrap").classList.toggle("hidden", !isWhitelabelAllowed());
-    }
-    updateKeyStatusUI();
-  }
-
   function syncDrawerVisibility() {
     const isWebllm = ENABLE_WEBGPU && state.engineMode === "browser-webllm";
     $("webllmModelWrap")?.classList.toggle("hidden", !isWebllm);
@@ -461,6 +393,7 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     $("groqKeyWrap").classList.toggle("hidden", !isGroq);
     $("groqModelWrap").classList.toggle("hidden", !isGroq);
     $("groqUrlWrap").classList.toggle("hidden", !isGroq);
+    $("webSearchToggle").disabled = isWebllm || isGroq;
   }
 
   function setWebllmProgress(show, progress = 0, text = "") {
@@ -480,26 +413,8 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     $("btnThemeToggle").textContent = theme === "dark" ? t("themeLight") : t("themeDark");
   }
 
-  function openProModal(reasonMsg = "") {
-    trackMetric("pro_modal_opened");
-    $("whiteLabelInput").value = state.whiteLabel;
-    $("licenseKeyInput").value = state.licenseKey;
-    const statusText = !state.proGateEnabled
-      ? t("proPreviewOpen")
-      : state.proUnlocked
-      ? t("proUnlockedMsg")
-      : reasonMsg || t("proLockedMsg");
-    $("proStatusText").textContent = statusText;
-    updateSubscriptionUI();
-    openModal($("proModal"));
-  }
-
   function loadTemplate(templateId, { overwritePrompt = true } = {}) {
     const tpl = templateById(templateId);
-    if (tpl.pro && isProLocked()) {
-      openProModal(t("proLockedMsg"));
-      return;
-    }
     state.templateId = tpl.id;
     state.isSampleDemo = false;
     safeStorageSet(LS_TEMPLATE, tpl.id);
@@ -537,6 +452,11 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     safeStorageSet(LS_LANG, lang);
     document.documentElement.setAttribute("lang", lang);
     document.documentElement.setAttribute("dir", lang === "ar" ? "rtl" : "ltr");
+    document.title = t("metaTitle");
+    $("metaDescription")?.setAttribute("content", t("metaDescription"));
+    $("ogTitle")?.setAttribute("content", t("ogTitle"));
+    $("ogDescription")?.setAttribute("content", t("ogDescription"));
+    $("ogLocale")?.setAttribute("content", lang === "ar" ? "ar_SA" : "en_US");
 
     document.querySelectorAll("[data-i18n]").forEach((el) => {
       el.textContent = t(el.getAttribute("data-i18n"));
@@ -569,13 +489,7 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
   function updateKeyStatusUI() {
     const dot = $("keyDot");
     const hint = $("keyModeHint");
-    if (state.subscription?.active && state.subscriptionToken) {
-      dot.className = "dot dot-ok";
-      hint.textContent =
-        state.lang === "ar"
-          ? `(اشتراكك السحابي شغال: باقي ${state.subscription.remaining} رصيد — بدون مفتاح API)`
-          : `(Cloud Subscription active: ${state.subscription.remaining} credits left — no API key needed)`;
-    } else if (state.engineMode === "browser-webllm" || state.apiKey || state.groqKey) {
+    if (state.engineMode === "browser-webllm" || state.apiKey || state.groqKey) {
       dot.className = "dot dot-ok";
       hint.textContent = state.apiKey ? t("browserKeyHint") : t("serverKeyHint");
     } else if (state.backendAvailable && state.hasServerKey) {
@@ -838,17 +752,14 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     showError(null);
 
     try {
-      let chosenWebllmModel = $("webllmModelSelect").value;
-      if (state.engineMode === "browser-webllm" && aiLang === "ar" && chosenWebllmModel.startsWith("Llama-")) {
-        chosenWebllmModel = "Qwen2.5-3B-Instruct-q4f32_1-MLC";
-      }
+      const chosenWebllmModel = $("webllmModelSelect").value;
       state.stopRequested = false;
       const result = await runWithCooldownRetry(
         () =>
           engine.synthesizeVerdict({
             mode: state.engineMode,
             prompt: architectPrompt,
-            apiConfig: getEngineApiConfig({ templateId: "custom", feature: "" }),
+            apiConfig: getEngineApiConfig(),
             webllmModel: chosenWebllmModel,
             onWebllmProgress: (rep) => setWebllmProgress(true, rep.progress, rep.text),
           }),
@@ -929,10 +840,7 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     $("btnSendFollowup").disabled = true;
     setFollowupTyping(true, `${targetLabel} — ${t("followupTyping")}`);
     try {
-      let chosenWebllmModel = $("webllmModelSelect").value;
-      if (state.engineMode === "browser-webllm" && aiLang === "ar" && chosenWebllmModel.startsWith("Llama-")) {
-        chosenWebllmModel = "Qwen2.5-3B-Instruct-q4f32_1-MLC";
-      }
+      const chosenWebllmModel = $("webllmModelSelect").value;
       state.stopRequested = false;
       const res = await runWithCooldownRetry(
         () =>
@@ -940,14 +848,20 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
             mode: state.engineMode,
             systemInstruction: sys,
             prompt,
-            apiConfig: getEngineApiConfig({ feature: "" }),
+            apiConfig: getEngineApiConfig(),
             webllmModel: chosenWebllmModel,
             onWebllmProgress: (rep) => setWebllmProgress(true, rep.progress, rep.text),
           }),
         targetLabel
       );
       setWebllmProgress(false);
-      const item = { targetLabel, question: q, answer: res.text, model: res.model };
+      const item = {
+        targetLabel,
+        question: q,
+        answer: res.text,
+        model: res.model,
+        groundingSources: res.groundingSources || [],
+      };
       state.followUps.push(item);
       appendFollowUpItem(item);
       $("followupInput").value = "";
@@ -1009,6 +923,7 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
         model: next.model,
         text: next.message,
         latencyMs: next.latencyMs,
+        groundingSources: next.groundingSources || [],
       });
       showTyping(false);
       renderLive({ incremental: true });
@@ -1021,11 +936,7 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     const voice = voices[vIdx];
     state.activeVoiceIdx = vIdx;
 
-    let chosenWebllmModel = $("webllmModelSelect").value;
-    if (getAiLanguage() === "ar" && chosenWebllmModel.startsWith("Llama-")) {
-      chosenWebllmModel = "Qwen2.5-3B-Instruct-q4f32_1-MLC";
-      $("webllmModelSelect").value = chosenWebllmModel;
-    }
+    const chosenWebllmModel = $("webllmModelSelect").value;
 
     showTyping(true, `${voice.name} (Local WebLLM)...`);
 
@@ -1095,10 +1006,7 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     const prompt = buildVerdictPrompt({ trigger, voices, aiLang, humanIllusion, messages: state.messages });
 
     try {
-      let chosenWebllmModel = $("webllmModelSelect").value;
-      if (state.engineMode === "browser-webllm" && aiLang === "ar" && chosenWebllmModel.startsWith("Llama-")) {
-        chosenWebllmModel = "Qwen2.5-3B-Instruct-q4f32_1-MLC";
-      }
+      const chosenWebllmModel = $("webllmModelSelect").value;
       state.verdict = await runWithCooldownRetry(
         () =>
           engine.synthesizeVerdict({
@@ -1126,10 +1034,6 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
 
   async function runArenaComparison() {
     if (state.loopActive) return;
-    if (isProLocked()) {
-      openProModal(t("proLockedMsg"));
-      return;
-    }
     if (!hasCloudCredentialsReady()) {
       $("keyDrawer").classList.remove("hidden");
       showError(t("needKeyHint"));
@@ -1166,11 +1070,8 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     showError(null);
 
     try {
-      const apiCfg = getEngineApiConfig({ feature: "arena" });
-      let chosenWebllm = $("webllmModelSelect").value;
-      if (state.engineMode === "browser-webllm" && aiLang === "ar" && chosenWebllm.startsWith("Llama-")) {
-        chosenWebllm = "Qwen2.5-3B-Instruct-q4f32_1-MLC";
-      }
+      const apiCfg = getEngineApiConfig();
+      const chosenWebllm = $("webllmModelSelect").value;
 
       const runOnePanel = async (tpl, voices) => {
         let turns = [];
@@ -1212,8 +1113,6 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
                 orderMode: "round_robin",
                 apiConfig: apiCfg,
                 maxOutputTokens: 4096,
-                feature: "arena",
-                templateId: tpl.id,
               }),
             tpl[lang].name
           );
@@ -1228,8 +1127,6 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
               apiConfig: apiCfg,
               webllmModel: chosenWebllm,
               onWebllmProgress: (rep) => setWebllmProgress(true, rep.progress, rep.text),
-              feature: "arena",
-              templateId: tpl.id,
             }),
           "Panel Brief"
         );
@@ -1252,7 +1149,6 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
             apiConfig: apiCfg,
             webllmModel: chosenWebllm,
             onWebllmProgress: (rep) => setWebllmProgress(true, rep.progress, rep.text),
-            feature: "arena",
           }),
         "Arena Judge"
       );
@@ -1300,7 +1196,7 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
       refreshRuns();
     };
 
-    const canUseCloudRuns = state.backendAvailable && (state.serverRunsEnabled || Boolean(state.subscriptionToken || state.trial?.token));
+    const canUseCloudRuns = state.backendAvailable && (state.serverRunsEnabled || Boolean(state.trial?.token));
     if (!canUseCloudRuns) {
       saveToLocal();
       return;
@@ -1330,7 +1226,7 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
 
   async function refreshRuns() {
     let runs = [];
-    const canUseCloudRuns = state.backendAvailable && (state.serverRunsEnabled || Boolean(state.subscriptionToken || state.trial?.token));
+    const canUseCloudRuns = state.backendAvailable && (state.serverRunsEnabled || Boolean(state.trial?.token));
     if (!canUseCloudRuns) {
       runs = getLocalRuns().map((r) => ({ id: r.id, title: r.title, turnCount: (r.messages || []).length }));
     } else {
@@ -1371,9 +1267,6 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
 
   function hasCloudCredentialsReady() {
     if (ENABLE_WEBGPU && state.engineMode === "browser-webllm") return true;
-    if (state.backendAvailable && state.subscription?.active && state.subscriptionToken && (state.subscription.remaining ?? 1) > 0) {
-      return true;
-    }
     const cfg = getEngineApiConfig();
     if (cfg.cloudProvider === "groq") {
       return Boolean(cfg.groqKey);
@@ -1390,9 +1283,6 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     const cfg = getEngineApiConfig();
     const hasOwnKey = cfg.cloudProvider === "groq" ? Boolean(cfg.groqKey) : Boolean(cfg.geminiKey);
     if (hasOwnKey) return true;
-    if (state.backendAvailable && state.subscription?.active && state.subscriptionToken && (state.subscription.remaining ?? 1) > 0) {
-      return true;
-    }
     if (!state.backendAvailable) return false;
     if (!state.trial?.enabled) return Boolean(state.hasServerKey);
 
@@ -1509,46 +1399,12 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
         state.backendAvailable = true;
         state.hasServerKey = Boolean(cfg.hasServerKey);
         state.serverRunsEnabled = Boolean(cfg.serverRunsEnabled);
-        state.proGateEnabled = Boolean(cfg.proGateEnabled);
         state.trial.enabled = Boolean(cfg.guestTrialEnabled);
         state.trial.sessionsTotal = cfg.guestTrialSessions || 2;
-        state.subscription.checkoutUrl = cfg.subscriptionCheckoutUrl || "";
-        state.subscription.starterPackUrl = cfg.starterPackUrl || "";
-        state.subscription.founderPackUrl = cfg.founderPackUrl || "";
-        state.subscription.starterPackCredits = cfg.starterPackCredits || 25;
-        state.subscription.founderPackCredits = cfg.founderPackCredits || 100;
-        state.subscription.allowDemoSubscribe = Boolean(cfg.allowDemoSubscribe);
-        state.subscription.quota = cfg.subscriptionMonthlyQuota || 100;
         if (cfg.sponsorText) {
           $("sponsorLink").textContent = cfg.sponsorText;
           $("sponsorLink").href = cfg.sponsorUrl || "#";
           $("sponsorBanner").classList.remove("hidden");
-        }
-        if (state.subscriptionToken) {
-          const subRes = await fetch(`/api/subscription/status?token=${encodeURIComponent(state.subscriptionToken)}`)
-            .then((r) => r.json())
-            .catch(() => null);
-          if (subRes?.active) {
-            state.subscription = { ...state.subscription, ...subRes };
-            state.proUnlocked = true;
-          } else if (subRes && !subRes.active) {
-            state.subscriptionToken = "";
-            safeStorageRemove(LS_SUB_TOKEN);
-          }
-        }
-        if (state.proGateEnabled && !state.proUnlocked && state.licenseKey) {
-          const licRes = await fetch("/api/verify-license", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ licenseKey: state.licenseKey }),
-          })
-            .then((r) => r.json())
-            .catch(() => null);
-          state.proUnlocked = Boolean(licRes?.valid);
-          if (!state.proUnlocked) {
-            state.licenseKey = "";
-            safeStorageRemove(LS_LICENSE);
-          }
         }
         const mRes = await fetch("/api/models").then((r) => r.json()).catch(() => null);
         if (mRes?.models?.length) state.models = mRes.models;
@@ -1567,11 +1423,6 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
       state.backendAvailable = false;
     }
     engine.setBackendAvailable(state.backendAvailable);
-    engine.onSubscriptionUpdate = (subInfo) => {
-      state.subscription = { ...state.subscription, ...subInfo, active: true };
-      updateSubscriptionUI();
-      updateTrialUI();
-    };
     engine.onTrialUpdate = (trialInfo) => {
       state.trial = { ...state.trial, ...trialInfo, token: trialInfo.trialToken || state.trial.token };
       updateTrialUI();
@@ -1579,6 +1430,7 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
 
     if (ENABLE_WEBGPU) {
       const gpu = await detectWebGPUSupport();
+      state.webgpuProfile = gpu;
       state.webgpuSupported = gpu.supported;
       $("gpuBadge").className = `gpu-badge ${gpu.supported ? "gpu-ok" : "gpu-off"}`;
       $("enginePickerWrap")?.classList.toggle("hidden", !gpu.supported);
@@ -1592,10 +1444,18 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     $("engineModeSelect").value = state.engineMode;
 
     populateEngineDropdowns();
+    const savedWebllmModel = safeStorageGet(LS_WEBLLM_MODEL, "");
+    const savedWebllmManual = safeStorageGet(LS_WEBLLM_MANUAL, "false") === "true";
+    if (savedWebllmManual && WEBLLM_MODELS.some((model) => model.id === savedWebllmModel)) {
+      state.webllmModelAuto = false;
+      $("webllmModelSelect").value = savedWebllmModel;
+    }
+    $("webSearchToggle").checked = state.webSearchEnabled;
+    updateRecommendedWebLLMModel();
     syncDrawerVisibility();
     loadTemplate(state.templateId, { overwritePrompt: true });
     applyLanguage(state.lang, { resetTemplateTexts: false });
-    updateSubscriptionUI();
+    updateRecommendedWebLLMModel();
     updateTrialUI();
     updateCharCount();
 
@@ -1606,6 +1466,17 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
       state.batchQueue = [];
       syncDrawerVisibility();
       updateTrialUI();
+    });
+
+    $("webllmModelSelect").addEventListener("change", () => {
+      state.webllmModelAuto = false;
+      safeStorageSet(LS_WEBLLM_MODEL, $("webllmModelSelect").value);
+      safeStorageSet(LS_WEBLLM_MANUAL, "true");
+    });
+
+    $("webSearchToggle").addEventListener("change", () => {
+      state.webSearchEnabled = $("webSearchToggle").checked;
+      safeStorageSet(LS_WEB_SEARCH, String(state.webSearchEnabled));
     });
 
     $("cloudProviderSelect").addEventListener("change", () => {
@@ -1623,7 +1494,9 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
       } else {
         applyLanguage(nextLang, { resetTemplateTexts: state.messages.length === 0 });
       }
+      updateRecommendedWebLLMModel();
     });
+    $("aiLangSelect").addEventListener("change", updateRecommendedWebLLMModel);
     $("btnThemeToggle").addEventListener("click", () => applyTheme(state.theme === "dark" ? "light" : "dark"));
 
     $("btnToggleKey").addEventListener("click", () => $("keyDrawer").classList.toggle("hidden"));
@@ -1840,8 +1713,6 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
         topic: $("triggerInput").value.trim(),
         lang: getAiLanguage(),
         theme: state.theme,
-        brandName: state.whiteLabel || "Council Lab",
-        isWhitelabel: isWhitelabelAllowed(),
       });
       trackMetric("png_cards_exported");
     };
@@ -1918,7 +1789,7 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
       const did = e.target.closest("[data-del]")?.getAttribute("data-del");
       if (lid) {
         let data = null;
-        const canUseCloudRuns = state.backendAvailable && (state.serverRunsEnabled || Boolean(state.subscriptionToken || state.trial?.token));
+        const canUseCloudRuns = state.backendAvailable && (state.serverRunsEnabled || Boolean(state.trial?.token));
         if (!canUseCloudRuns) {
           data = getLocalRuns().find((r) => r.id === lid);
         } else {
@@ -1962,7 +1833,7 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
         }
       }
       if (did) {
-        const canUseCloudRuns = state.backendAvailable && (state.serverRunsEnabled || Boolean(state.subscriptionToken || state.trial?.token));
+        const canUseCloudRuns = state.backendAvailable && (state.serverRunsEnabled || Boolean(state.trial?.token));
         if (!canUseCloudRuns) {
           saveLocalRuns(getLocalRuns().filter((r) => r.id !== did));
         } else {
@@ -2039,134 +1910,6 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     $("btnRunArena").addEventListener("click", runArenaComparison);
     $("btnDismissSponsor")?.addEventListener("click", () => $("sponsorBanner").classList.add("hidden"));
 
-    $("btnProModal").addEventListener("click", () => openProModal());
-    $("trialHeaderPill")?.addEventListener("click", () => openProModal());
-    $("btnClosePro").addEventListener("click", () => closeModal($("proModal")));
-    $("proModal").addEventListener("click", (e) => {
-      if (e.target.id === "proModal") closeModal($("proModal"));
-    });
-
-    $("btnDemoSubscribe").addEventListener("click", async () => {
-      const msg = $("subActionMsg");
-      msg.textContent = "Activating demo credit pack...";
-      try {
-        const res = await fetch("/api/subscription/demo-activate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({}),
-        }).then((r) => r.json());
-        if (res.ok && res.token) {
-          state.subscriptionToken = res.token;
-          safeStorageSet(LS_SUB_TOKEN, res.token);
-          state.subscription = { ...state.subscription, ...res.subscriber, active: true };
-          state.proUnlocked = true;
-          $("subTokenInput").value = res.token;
-          updateSubscriptionUI();
-          updateTrialUI();
-          refreshRuns();
-          const credits = res.subscriber.creditsBalance ?? res.subscriber.credits_balance ?? res.subscriber.remaining ?? 25;
-          msg.textContent = `Demo pack active! Token saved (${credits} non-expiring credits).`;
-        } else {
-          msg.textContent = res.error || "Could not activate demo credit pack.";
-        }
-      } catch (err) {
-        msg.textContent = `Error: ${err.message}`;
-      }
-    });
-
-    $("btnRestoreSub").addEventListener("click", async () => {
-      const tok = $("subTokenInput").value.trim();
-      const msg = $("subActionMsg");
-      if (!tok) {
-        msg.textContent = "Enter your credit access token (sub_...).";
-        return;
-      }
-      msg.textContent = "Checking...";
-      try {
-        const res = await fetch("/api/subscription/lookup", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ token: tok }),
-        }).then((r) => r.json());
-        if (res.ok && res.token) {
-          state.subscriptionToken = res.token;
-          safeStorageSet(LS_SUB_TOKEN, res.token);
-          state.subscription = { ...state.subscription, ...res.subscriber, active: true };
-          state.proUnlocked = true;
-          updateSubscriptionUI();
-          updateTrialUI();
-          refreshRuns();
-          const credits = res.subscriber.creditsBalance ?? res.subscriber.credits_balance ?? res.subscriber.remaining ?? 0;
-          msg.textContent = `Pack active (${credits} non-expiring credits left).`;
-        } else {
-          msg.textContent = res.error || "Token not found.";
-        }
-      } catch (err) {
-        msg.textContent = `Error: ${err.message}`;
-      }
-    });
-
-    $("btnLogoutSub").addEventListener("click", () => {
-      state.subscriptionToken = "";
-      state.subscription = { ...state.subscription, active: false, remaining: 0 };
-      if (!state.licenseKey) state.proUnlocked = false;
-      safeStorageRemove(LS_SUB_TOKEN);
-      $("subTokenInput").value = "";
-      $("subActionMsg").textContent = "Signed out of subscription.";
-      updateSubscriptionUI();
-    });
-    $("btnActivatePro").addEventListener("click", async () => {
-      const brand = $("whiteLabelInput").value.trim() || "Council Lab";
-      const lic = $("licenseKeyInput").value.trim();
-      state.whiteLabel = brand;
-      safeStorageSet(LS_BRAND, brand);
-      const out = $("proActivateMsg");
-
-      if (!state.proGateEnabled) {
-        if (lic) {
-          state.licenseKey = lic;
-          safeStorageSet(LS_LICENSE, lic);
-        }
-        out.textContent = "Saved!";
-        return;
-      }
-
-      if (!lic) {
-        out.textContent = "Enter a license key first.";
-        return;
-      }
-      out.textContent = "Verifying...";
-      try {
-        const res = await fetch("/api/verify-license", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ licenseKey: lic }),
-        }).then((r) => r.json());
-        if (res.valid) {
-          state.proUnlocked = true;
-          state.licenseKey = lic;
-          safeStorageSet(LS_LICENSE, lic);
-          out.textContent = res.message || "Pro activated!";
-          updateSubscriptionUI();
-        } else {
-          out.textContent = res.error || "Invalid license key.";
-        }
-      } catch (err) {
-        out.textContent = `Error: ${err.message}`;
-      }
-    });
-    $("btnClearPro").addEventListener("click", () => {
-      state.proUnlocked = Boolean(state.subscription?.active);
-      state.licenseKey = "";
-      state.whiteLabel = "Council Lab";
-      safeStorageRemove(LS_LICENSE);
-      safeStorageRemove(LS_BRAND);
-      $("whiteLabelInput").value = "Council Lab";
-      $("licenseKeyInput").value = "";
-      $("proActivateMsg").textContent = "Reset.";
-      updateSubscriptionUI();
-    });
-
     const renderLegalBody = () => {
       $("legalBody").innerHTML =
         state.lang === "ar"
@@ -2199,7 +1942,7 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
       if (state.loopActive) return;
       const cfg = getEngineApiConfig();
       const hasOwn = cfg.cloudProvider === "groq" ? Boolean(cfg.groqKey) : Boolean(cfg.geminiKey);
-      if (!hasOwn && !state.subscription?.active && state.trial?.enabled && (state.trial.sessionsRemaining ?? 0) <= 0 && (state.trial.activeCallsRemaining ?? 0) <= 0) {
+      if (!hasOwn && state.trial?.enabled && (state.trial.sessionsRemaining ?? 0) <= 0 && (state.trial.activeCallsRemaining ?? 0) <= 0) {
         $("keyDrawer").classList.remove("hidden");
         showError(t("trialUsedUpMsg"));
         return;

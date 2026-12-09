@@ -1,8 +1,7 @@
-"""Security utilities: SSRF protection, rate limiting, webhook & admin verification."""
+"""Security utilities: SSRF protection, rate limiting, and admin verification."""
 
 from __future__ import annotations
 
-import hashlib
 import hmac
 import ipaddress
 import socket
@@ -141,43 +140,3 @@ def is_admin_authorized(headers) -> bool:  # noqa: ANN001
         return False
     provided = headers.get("X-Admin-Secret") or ""
     return hmac.compare_digest(provided, config.ADMIN_SECRET)
-
-
-def verify_stripe_signature(raw_body: bytes, sig_header: str, secret: str, tolerance_sec: int = 300, now: float | None = None) -> bool:
-    """Verify Stripe webhook HMAC-SHA256 signature and enforce timestamp replay tolerance."""
-    if not sig_header or not secret:
-        return False
-    ts_str: str | None = None
-    v1_sigs: list[str] = []
-    for item in sig_header.split(","):
-        if "=" not in item:
-            continue
-        k, v = item.split("=", 1)
-        k = k.strip()
-        v = v.strip()
-        if k == "t" and ts_str is None:
-            ts_str = v
-        elif k == "v1" and v:
-            v1_sigs.append(v)
-
-    if not ts_str or not v1_sigs:
-        return False
-    try:
-        ts_val = int(ts_str)
-    except ValueError:
-        return False
-
-    cur = time.time() if now is None else now
-    if tolerance_sec > 0 and abs(cur - ts_val) > tolerance_sec:
-        return False
-
-    signed = f"{ts_str}.".encode("utf-8") + raw_body
-    expected = hmac.new(secret.encode("utf-8"), signed, hashlib.sha256).hexdigest()
-    return any(hmac.compare_digest(expected, sig) for sig in v1_sigs)
-
-
-def verify_lemonsqueezy_signature(raw_body: bytes, sig_header: str, secret: str) -> bool:
-    if not sig_header or not secret:
-        return False
-    expected = hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
-    return hmac.compare_digest(expected, sig_header.strip())

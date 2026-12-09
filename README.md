@@ -21,7 +21,7 @@
 - **Zero-Signup Sharing & Social Verdict Cards**  
   Export **1200×675 PNG Verdict Cards** (HTML5 Canvas, Dark/Light & RTL/LTR aware), zero-database URL-hash share links (`#brief=...`), Markdown transcripts, and clean print/PDF briefs.
 - **Dual AI Execution Engines**  
-  1. **Batched Cloud API (`batched-api`)**: Simulates an entire multi-persona round in a single structured JSON call (~75% fewer requests) via **Google Gemini 2.5** or **Groq / OpenAI-compatible** keys, plus 2 instant server trial sessions.
+  1. **Batched Cloud API (`batched-api`)**: Simulates an entire multi-persona round in a single structured JSON call (~75% fewer requests) via your **Google Gemini** or **Groq / OpenAI-compatible** API key, with optional free server trial sessions.
   2. **In-Browser WebGPU AI (`browser-webllm`)**: Runs quantized 1B–3B models (`Llama-3.2`, `Qwen2.5-3B` for Arabic) locally inside the browser via `@mlc-ai/web-llm` with **\$0 API cost**.
 
 ---
@@ -42,7 +42,7 @@ flowchart LR
 ### Technical & Security Highlights
 - **Zero-Build Vanilla ES Modules:** Modular client architecture (`app.js`, `aiEngine.js`, `prompts.js`, `render.js`, `shareCard.js`, `templates.js`, `i18n.js`, `state.js`) with incremental DOM updates, accessible focus-trapped modals, and mixed-script `unicode-bidi: plaintext` isolation.
 - **SSRF & Proxy Hardening:** Strict `https://` enforcement, upstream host allowlisting (`ALLOWED_OPENAI_HOSTS`), redirect blocking, private/loopback IPv4 & IPv6 resolution checks (Python backend), and strict Content-Security-Policy (`CSP`) headers.
-- **Abuse-Safe Guest Trials:** Atomic session & call reservation (`HttpOnly` cookies + SHA-256 IP daily CGNAT-tolerant caps) with automatic credit/call refunds on upstream provider errors, plus Web Crypto HMAC-SHA256 stateless fallback on the Edge when D1 is unbound.
+- **Abuse-Safe Guest Trials:** Atomic session & call reservation (`HttpOnly` cookies + SHA-256 IP daily CGNAT-tolerant caps) with automatic trial-call refunds on upstream provider errors, plus Web Crypto HMAC-SHA256 stateless fallback on the Edge when D1 is unbound.
 - **Resilient Structured Output Parser:** Custom JSON repair & candidate extraction state machine (`repairJsonCandidate`) plus multi-model `429`/`503` automatic fallback across `gemini-2.5-flash-lite`, `gemini-2.5-flash`, and `gemini-2.0-flash`.
 
 ---
@@ -64,7 +64,7 @@ flowchart LR
 ├── static/                   # Zero-build ES module frontend, bilingual i18n, Canvas PNG exporter
 ├── functions/api/[[path]].js # Cloudflare Pages Functions Edge API (trials, LLM proxy, D1 sync)
 ├── cloudflare/schema.sql     # Cloudflare D1 SQLite schema for edge deployments
-├── backend/                  # Zero-dependency Python 3 server, SQLite billing/trials, SSRF guards
+├── backend/                  # Zero-dependency Python 3 server, SQLite trials/history/metrics, SSRF guards
 ├── tests/test_backend.py     # Unit & in-memory HTTP integration test suite
 ├── wrangler.toml             # Cloudflare Pages & D1 configuration
 └── Dockerfile / render.yaml  # Container & Render self-hosting definitions

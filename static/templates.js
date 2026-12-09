@@ -1,12 +1,12 @@
 /**
  * Bilingual Templates, Persona Archetypes, and Starter Scenarios
- * Core Free Modes:
+ * Ready-to-use modes:
  *   1. Startup & Idea Board (4 experts)
  *   2. Life & Career Council (4 advisors)
  *   3. Pricing & Offer Check (SAR / USD)
  *   4. 4 Inner Voices (4 subconscious voices)
  *   5. Custom Panel Builder (2–6 configurable personas)
- * Plus 4 Pro Industry Packs.
+ * Plus 4 industry-specific modes.
  */
 
 export const ARCHETYPES = [
@@ -87,7 +87,7 @@ export const ARCHETYPES = [
   },
   {
     id: "pricing_strategist",
-    en: { name: "Pricing Strategist", defaultName: "Pricing Pro", desc: "Optimizes tiers, anchoring, willingness-to-pay, freemium traps, and LTV/CAC margins." },
+    en: { name: "Pricing Strategist", defaultName: "Pricing Expert", desc: "Optimizes tiers, anchoring, willingness-to-pay, freemium traps, and LTV/CAC margins." },
     ar: { name: "فاهم في التسعير", defaultName: "خبير التسعير", desc: "يرتّب الباقات والأسعار عشان الناس تدفع وهي راضية وما يضيع ربحك في المجاني." },
   },
   {
@@ -174,7 +174,6 @@ export const TEMPLATES = [
   },
   {
     id: "inner_voices",
-    secondary: false,
     humanIllusion: true,
     en: {
       name: "4 Inner Voices",
@@ -263,27 +262,25 @@ export const TEMPLATES = [
   },
   {
     id: "saas_pricing",
-    secondary: true,
-    pro: true,
     humanIllusion: false,
     en: {
-      name: "SaaS Pricing Pack",
-      badge: "Pro Pack · Revenue",
+      name: "SaaS Pricing Council",
+      badge: "Revenue",
       desc: "Pricing Strategist, Target Customer, Skeptical VC, and Growth Strategist battle-test your pricing model & offer.",
       frame: "A focused revenue & pricing strategy war-room.",
       starters: [
-        { label: "Tiered vs One-Time", text: "Should we charge $9/month subscription, $19 one-time lifetime unlock, or credit packs for our AI decision tool?" },
-        { label: "Freemium Limits", text: "If free users get unlimited local AI and paid users get Cloud Arena + PDF briefs at $12/mo, will anyone actually upgrade?" },
+        { label: "SaaS Pricing", text: "For a small SaaS, should we use monthly or annual pricing, and how should we validate customers' willingness to pay?" },
+        { label: "Sustainable Free Tier", text: "How can a small SaaS offer useful free access while keeping operating costs sustainable?" },
       ],
     },
     ar: {
-      name: "باقة تسعير SaaS",
-      badge: "باقة برو · أرباح",
+      name: "مجلس تسعير SaaS",
+      badge: "الإيرادات",
       desc: "خبير التسعير، الزبون، المستثمر، وخبير الانتشار يفحصون أسعارك وباقاتك عشان تطلع بأفضل ربح.",
       frame: "جلسة عملية لترتيب الأسعار والباقات وزيادة المبيعات.",
       starters: [
-        { label: "اشتراك أم دفعة واحدة؟", text: "وش الأفضل لمنتجنا: اشتراك ٩ دولار بالشهر، ولا ١٩ دولار مرة وحدة مدى الحياة، ولا باقات رصيد؟" },
-        { label: "حدود الخطة المجانية", text: "لو خلينا الذكاء المحلي مجاني بالكامل، والمدفوع بـ ١٢ دولار يضيف حلبة المقارنة وPDF، تتوقعون أحد بيشترك؟" },
+        { label: "تسعير المنتج", text: "لمشروع SaaS صغير، الأفضل تسعير شهري أو سنوي؟ وكيف نختبر استعداد العملاء للدفع؟" },
+        { label: "استدامة الاستخدام المجاني", text: "كيف يقدم مشروع SaaS استخداماً مجانياً مفيداً مع المحافظة على استدامة تكاليف التشغيل؟" },
       ],
     },
     personas: [
@@ -295,12 +292,10 @@ export const TEMPLATES = [
   },
   {
     id: "marketing_launch",
-    secondary: true,
-    pro: true,
     humanIllusion: false,
     en: {
       name: "Marketing & Hooks Lab",
-      badge: "Pro Pack · Growth",
+      badge: "Growth",
       desc: "Viral Copywriter, Skeptical Scroller (Customer), Contrarian, and Growth Strategist sharpen your launch pitch.",
       frame: "A high-energy launch positioning & viral copy critique.",
       starters: [
@@ -310,7 +305,7 @@ export const TEMPLATES = [
     },
     ar: {
       name: "مختبر التسويق والانتشار",
-      badge: "باقة برو · تسويق",
+      badge: "تسويق",
       desc: "صانع الهوك، الزبون المتشكك، المشاكس، وخبير الانتشار يضبطون كلامك الإعلاني عشان يجيب زباين.",
       frame: "ورشة سريعة لضبط رسالة الإطلاق وزيادة الانتشار.",
       starters: [
@@ -327,26 +322,24 @@ export const TEMPLATES = [
   },
   {
     id: "tech_architecture",
-    secondary: true,
-    pro: true,
     humanIllusion: false,
     en: {
       name: "Architecture & Security",
-      badge: "Pro Pack · Tech",
+      badge: "Tech",
       desc: "Pragmatic Builder, Security & Scale Auditor, Long-Term Strategist, and Contrarian review your tech stack.",
       frame: "A sharp engineering design & security threat-modeling review.",
       starters: [
-        { label: "Static vs Backend", text: "Should our AI web app stay zero-backend static + BYOK for $0 hosting, or add Auth + Stripe + Postgres from day one?" },
+        { label: "Static vs Backend", text: "Should our AI web app stay zero-backend static + BYOK for $0 hosting, or add accounts and a database from day one?" },
         { label: "Rate-Limit Shield", text: "What's the cleanest way to handle 10,000 concurrent launch-day visitors without getting crushed by upstream API quotas?" },
       ],
     },
     ar: {
       name: "مراجعة التقنية والأمان",
-      badge: "باقة برو · تقنية",
+      badge: "تقنية",
       desc: "المطور العملي، فاحص الأمان، المخطط، والمشاكس يفحصون نظامك التقني والثغرات المحتملة.",
       frame: "مراجعة صريحة لبنية المشروع والأمان وتحمل الضغط.",
       starters: [
-        { label: "واجهة ثابتة أم سيرفر كامل؟", text: "هل نطلق الموقع بواجهة بسيطة بدون تكاليف سيرفر ولا نركب حسابات ودفع وقاعدة بيانات من اليوم الأول؟" },
+        { label: "واجهة ثابتة أم سيرفر كامل؟", text: "هل نطلق الموقع بواجهة بسيطة بدون تكاليف سيرفر أو نضيف حسابات وقاعدة بيانات من اليوم الأول؟" },
         { label: "ضغط الزوار يوم الإطلاق", text: "وش أحسن طريقة عشان ما تنفجر حصص الـ API لو دخلوا ١٠ آلاف شخص بنفس اللحظة؟" },
       ],
     },
@@ -359,12 +352,10 @@ export const TEMPLATES = [
   },
   {
     id: "study_debate",
-    secondary: true,
-    pro: true,
     humanIllusion: false,
     en: {
       name: "Deep Study & Concepts",
-      badge: "Pro Pack · Learning",
+      badge: "Learning",
       desc: "Socratic Explainer, Philosopher, Calm Logic, and Pragmatic Builder dissect any complex topic from every angle.",
       frame: "An interactive multi-angle deep learning seminar.",
       starters: [
@@ -374,7 +365,7 @@ export const TEMPLATES = [
     },
     ar: {
       name: "جلسة الفهم العميق",
-      badge: "باقة برو · تعلّم",
+      badge: "تعلّم",
       desc: "المبسط، الفيلسوف، المنطق، والمطور يقلبون أي فكرة أو موضوع صعب ويشرحونه بأبسط طريقة.",
       frame: "سوالف تعليمية حلوة تفهمك الموضوع من كل الزوايا.",
       starters: [

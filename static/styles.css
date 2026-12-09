@@ -229,6 +229,8 @@ html[dir="rtl"] body {
 .followup-thread { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
 .followup-q { background: rgba(139, 92, 246, 0.12); border-radius: 8px; padding: 8px 12px; font-weight: 600; font-size: 13px; }
 .followup-a { background: var(--bg-input); border: 1px solid var(--border-soft); border-radius: 8px; padding: 10px 12px; white-space: pre-wrap; }
+.grounding-sources { margin-top: 6px; font-size: 12px; }
+.grounding-sources a { color: var(--accent); }
 
 .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .field { display: flex; flex-direction: column; gap: 3px; }
@@ -455,24 +457,12 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
 .legal-body h4 { margin: 12px 0 4px; font-size: 13px; color: var(--primary); }
 .legal-body p { margin: 0 0 8px; color: var(--text-muted); }
 
-.btn-pro {
-  background: linear-gradient(135deg, rgba(139, 92, 246, 0.22), rgba(244, 114, 182, 0.2));
-  color: var(--text); border-color: rgba(139, 92, 246, 0.48);
-}
-.btn-pro:hover { border-color: var(--primary); }
-
 .sponsor-banner {
   display: flex; align-items: center; justify-content: center; gap: 12px;
   padding: 6px 16px; background: var(--bg-subtle); border-bottom: 1px solid var(--border-soft);
   font-size: 12px;
 }
 .sponsor-banner a { color: var(--primary); font-weight: 600; text-decoration: none; }
-
-.pro-chip {
-  font-size: 9px; font-weight: 800; padding: 1px 5px; border-radius: 4px;
-  background: linear-gradient(135deg, var(--primary), var(--v1)); color: #fff;
-  margin-inline-start: 4px; vertical-align: middle;
-}
 
 .arena-toolbar {
   display: flex; align-items: end; gap: 10px; flex-wrap: wrap;
@@ -482,7 +472,6 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
 .arena-vs { font-weight: 800; color: var(--primary); padding-bottom: 8px; }
 .arena-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .arena-col { display: flex; flex-direction: column; gap: 10px; }
-.pro-perks { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
 
 @media (max-width: 780px) {
   .arena-grid, .matrix-grid { grid-template-columns: 1fr; }

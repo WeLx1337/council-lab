@@ -1,21 +1,22 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl" data-theme="dark">
+<html lang="en" dir="ltr" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="مختبر المجلس — اختبر فكرتك أو قرارك مع خبراء ذكاء اصطناعي متعارضين وخذ الزبدة بخطوات واضحة خلال ٣٠ ثانية." />
-  <meta property="og:title" content="مختبر المجلس — اختبر فكرتك قبل ما تدفع ريالاً واحداً" />
-  <meta property="og:description" content="مجالس ذكاء اصطناعي باللهجة السعودية والخليجية تقيم فكرة مشروعك، تسعيرك، أو قرارك المهني وتطلع لك بالزبدة و٣ خطوات عملية." />
-  <meta property="og:locale" content="ar_SA" />
+  <meta id="metaDescription" name="description" content="Stress-test ideas and tough decisions with a multi-perspective AI council, then get an actionable brief." />
+  <meta id="ogTitle" property="og:title" content="Council Lab — Stress-test your decisions" />
+  <meta id="ogDescription" property="og:description" content="Bring conflicting AI perspectives to your idea and leave with a clear, actionable brief." />
+  <meta id="ogLocale" property="og:locale" content="en_US" />
   <meta property="og:type" content="website" />
   <meta name="twitter:card" content="summary" />
   <meta name="author" content="Abdullah Salem (@WeLx1337)" />
+  <script src="./language.js"></script>
   <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
-  <title>مختبر المجلس — اختبر فكرتك قبل ما تصرف ريالاً واحداً | Council Lab</title>
+  <title>Council Lab — Stress-test your decisions</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="./styles.css?v=3.1.0" />
+  <link rel="stylesheet" href="./styles.css?v=3.1.1" />
 </head>
 <body>
   <div class="app-shell">
@@ -37,7 +38,7 @@
           <span id="gpuBadge" class="gpu-badge" title="Hardware detection status">...</span>
         </div>
 
-        <button id="trialHeaderPill" class="trial-pill hidden" type="button" title="Credit Packs & Free Sessions">🎁 2/2</button>
+        <span id="trialHeaderPill" class="trial-pill hidden">🎁 2/2</span>
         <span id="statusBadge" class="status-badge status-idle">Idle</span>
         <button id="btnLangToggle" class="btn btn-ghost btn-pill" type="button">English</button>
         <button id="btnThemeToggle" class="btn btn-ghost btn-pill" type="button">&#9728;&#65039; Light</button>
@@ -50,7 +51,6 @@
           <span id="runsCountBadge" class="pill-count">0</span>
         </button>
         <button id="btnTutorial" class="btn btn-ghost btn-pill" type="button" data-i18n="tutorialBtn">&#10067; Guide</button>
-        <button id="btnProModal" class="btn btn-pro btn-pill hidden" type="button" data-i18n="proBtn">&#128142; Pro</button>
         <a
           href="https://github.com/WeLx1337/council-lab"
           target="_blank"
@@ -115,13 +115,22 @@
           <div class="field hidden" id="webllmModelWrap">
             <label for="webllmModelSelect" data-i18n="lblWebllmModel">Local In-Browser Model (WebGPU)</label>
             <select id="webllmModelSelect"></select>
+            <small id="webllmRecommendation" class="muted" data-i18n="webllmRecommendation">Recommended for this device</small>
+          </div>
+
+          <div class="field">
+            <label class="checkbox-row" for="webSearchToggle">
+              <input id="webSearchToggle" type="checkbox" />
+              <span data-i18n="webSearchLabel">Allow Gemini to search the web when useful</span>
+            </label>
+            <small class="muted" data-i18n="webSearchDisclosure">Optional; Gemini decides when to search. Google Search grounding may incur API charges per request. Available with Gemini cloud mode only.</small>
           </div>
 
           <div class="field">
             <label for="cloudProviderSelect" data-i18n="lblCloudProv">Cloud Provider (Batched Mode)</label>
             <select id="cloudProviderSelect">
-              <option value="gemini" data-i18n="optProvGemini">Google Gemini (Free / Pro Tier)</option>
-              <option value="groq" data-i18n="optProvGroq">Groq / OpenAI-Compatible (Free Tier)</option>
+              <option value="gemini" data-i18n="optProvGemini">Google Gemini</option>
+              <option value="groq" data-i18n="optProvGroq">Groq / OpenAI-Compatible</option>
             </select>
           </div>
 
@@ -403,98 +412,6 @@
     </div>
   </div>
 
-  <!-- Credit Packs & White-Label Modal -->
-  <div id="proModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="proTitle">
-    <div class="tutorial-modal" style="max-width:680px;">
-      <div class="tutorial-head">
-        <strong id="proTitle" data-i18n="proModalTitle">&#128142; Council Lab Credit Packs (Pay-As-You-Go)</strong>
-        <button id="btnClosePro" class="btn btn-ghost btn-sm" type="button">&times;</button>
-      </div>
-
-      <div class="pricing-grid pricing-3col">
-        <div class="pricing-card">
-          <div class="pricing-head">
-            <strong data-i18n="planFreeTitle">Free Tier</strong>
-            <span class="pricing-price">$0</span>
-          </div>
-          <ul class="pricing-list">
-            <li data-i18n="planFree1">2 Free Server Sessions</li>
-            <li data-i18n="planFree2">Unlimited BYOK (Core Templates)</li>
-            <li data-i18n="planFree3">Watermarked PNG Share Cards</li>
-            <li data-i18n="planFree4">Share Links &amp; Markdown</li>
-          </ul>
-        </div>
-        <div class="pricing-card featured">
-          <div class="pricing-head">
-            <strong data-i18n="planStarterTitle">&#9889; Starter Pack</strong>
-            <span class="pricing-price" data-i18n="planStarterPrice">$9 / 35 SAR</span>
-          </div>
-          <ul class="pricing-list">
-            <li data-i18n="planStarter1">25 Non-Expiring Credits</li>
-            <li data-i18n="planStarter2">All 4 Pro Packs &amp; Arena Mode</li>
-            <li data-i18n="planStarter3">Cloud History Sync Across Devices</li>
-            <li data-i18n="planStarter4">Zero API Keys Required</li>
-          </ul>
-          <a id="btnStarterCheckout" class="btn btn-primary btn-sm mt-xs hidden" style="width:100%;justify-content:center;" href="#" target="_blank" rel="noopener noreferrer" data-i18n="starterCheckoutBtn">Buy 25 Credits</a>
-        </div>
-        <div class="pricing-card featured">
-          <div class="pricing-head">
-            <strong data-i18n="planProTitle">&#128142; Founder Pack</strong>
-            <span class="pricing-price" data-i18n="planProPrice">$25 / 95 SAR</span>
-          </div>
-          <ul class="pricing-list">
-            <li data-i18n="planPro1">100 Non-Expiring Credits</li>
-            <li data-i18n="planPro2">All Starter Pack Features</li>
-            <li data-i18n="planPro3">White-Label PNG &amp; PDF (No Watermark)</li>
-            <li data-i18n="planPro4">Priority Cloud History Sync</li>
-          </ul>
-          <a id="btnFounderCheckout" class="btn btn-pro btn-sm mt-xs hidden" style="width:100%;justify-content:center;" href="#" target="_blank" rel="noopener noreferrer" data-i18n="founderCheckoutBtn">Buy 100 Credits</a>
-        </div>
-      </div>
-
-      <div class="sub-card">
-        <div class="sub-card-head">
-          <strong data-i18n="subTitle">&#9729;&#65039; Pay-As-You-Go Credits — Never Expire</strong>
-          <span id="subBadgePill" class="template-badge">Free / BYOK</span>
-        </div>
-        <p id="subStatusDesc" class="muted" style="margin:4px 0 8px;font-size:12px;" data-i18n="subDesc">
-          No recurring monthly fee — credits never expire. ~4 credits = 1 full 12-turn council + Actionable Brief.
-        </p>
-        <div class="field-inline-end">
-          <a id="btnSubCheckout" class="btn btn-primary btn-sm hidden" href="#" target="_blank" rel="noopener noreferrer" data-i18n="subCheckoutBtn">Get Credits</a>
-          <button id="btnDemoSubscribe" class="btn btn-primary btn-sm hidden" type="button" data-i18n="demoSubBtn">Try Demo Pack (25 Credits)</button>
-        </div>
-        <div class="field mt-xs">
-          <label for="subTokenInput" data-i18n="lblSubToken">Already purchased? Paste your Access Token (sub_...)</label>
-          <div class="btn-row">
-            <input id="subTokenInput" type="text" placeholder="sub_..." autocomplete="off" />
-            <button id="btnRestoreSub" class="btn btn-secondary btn-sm" type="button" data-i18n="restoreSubBtn">Activate</button>
-            <button id="btnLogoutSub" class="btn btn-ghost btn-sm hidden" type="button" data-i18n="logoutSubBtn">Sign Out</button>
-          </div>
-          <span id="subActionMsg" class="muted" style="font-size:12px;"></span>
-        </div>
-      </div>
-
-      <p id="proStatusText" class="muted" style="margin:10px 0 8px;font-size:12px;"></p>
-
-      <div class="two-col mt-xs">
-        <div class="field" id="whiteLabelFieldWrap">
-          <label for="whiteLabelInput" data-i18n="lblWhiteLabel">Brand / Footer Name (Founder Pack)</label>
-          <input id="whiteLabelInput" type="text" placeholder="Council Lab" maxlength="36" />
-        </div>
-        <div class="field">
-          <label for="licenseKeyInput" data-i18n="lblLicenseKey">Pro License Key (LemonSqueezy / Gumroad)</label>
-          <input id="licenseKeyInput" type="text" placeholder="CLAB-PRO-XXXX-XXXX" autocomplete="off" />
-        </div>
-      </div>
-      <div class="field-inline-end mt-xs">
-        <button id="btnActivatePro" class="btn btn-secondary btn-sm" type="button" data-i18n="activateProBtn">Activate / Save</button>
-        <button id="btnClearPro" class="btn btn-ghost btn-sm" type="button" data-i18n="clearProBtn">Reset</button>
-        <span id="proActivateMsg" class="muted"></span>
-      </div>
-    </div>
-  </div>
-
   <!-- AI Custom Council Builder Q&A Modal -->
   <div id="aiArchitectModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="aiArchitectTitle">
     <div class="tutorial-modal" style="max-width:560px;">
@@ -572,6 +489,6 @@
     </div>
   </div>
 
-  <script type="module" src="./app.js?v=3.1.0"></script>
+  <script type="module" src="./app.js?v=3.1.1"></script>
 </body>
 </html>

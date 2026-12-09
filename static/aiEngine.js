@@ -8,11 +8,11 @@
 const WEBLLM_CDN = "https://esm.run/@mlc-ai/web-llm@0.2.89";
 
 export const WEBLLM_MODELS = [
-  { id: "Llama-3.2-3B-Instruct-q4f32_1-MLC", label: "Llama 3.2 3B (Universal f32 · Most Compatible)" },
-  { id: "Qwen2.5-3B-Instruct-q4f32_1-MLC", label: "Qwen 2.5 3B (Universal f32 · Great AR/EN)" },
-  { id: "Llama-3.2-1B-Instruct-q4f32_1-MLC", label: "Llama 3.2 1B (Ultra Light f32 · ~0.9 GB)" },
-  { id: "Llama-3.2-3B-Instruct-q4f16_1-MLC", label: "Llama 3.2 3B (Fast f16 · Newer GPUs)" },
-  { id: "Qwen2.5-3B-Instruct-q4f16_1-MLC", label: "Qwen 2.5 3B (Fast f16 · Newer GPUs)" },
+  { id: "Llama-3.2-3B-Instruct-q4f32_1-MLC", label: "Llama 3.2 3B (Universal f32)" },
+  { id: "Qwen2.5-3B-Instruct-q4f32_1-MLC", label: "Qwen 2.5 3B (Universal f32 · Arabic/English)" },
+  { id: "Llama-3.2-1B-Instruct-q4f32_1-MLC", label: "Llama 3.2 1B (Low-memory f32 · ~0.9 GB)" },
+  { id: "Llama-3.2-3B-Instruct-q4f16_1-MLC", label: "Llama 3.2 3B (Fast f16)" },
+  { id: "Qwen2.5-3B-Instruct-q4f16_1-MLC", label: "Qwen 2.5 3B (Fast f16 · Arabic/English)" },
 ];
 
 export const GROQ_DEFAULT_URL = "https://api.groq.com/openai/v1/chat/completions";
@@ -37,6 +37,22 @@ async function safeJson(res) {
   }
 }
 
+function getGroundingSources(data) {
+  const chunks = data?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
+  const seen = new Set();
+  return chunks
+    .map((chunk) => ({
+      title: String(chunk?.web?.title || chunk?.web?.uri || "").trim(),
+      url: String(chunk?.web?.uri || "").trim(),
+    }))
+    .filter((source) => {
+      if (!source.url.startsWith("https://") || seen.has(source.url)) return false;
+      seen.add(source.url);
+      return true;
+    })
+    .slice(0, 8);
+}
+
 export async function detectWebGPUSupport() {
   if (typeof navigator === "undefined" || !("gpu" in navigator) || !navigator.gpu) {
     return { supported: false, hasF16: false, reason: "navigator.gpu unavailable" };
@@ -47,10 +63,29 @@ export async function detectWebGPUSupport() {
       return { supported: false, hasF16: false, reason: "No WebGPU adapter found" };
     }
     const hasF16 = Boolean(adapter.features && adapter.features.has("shader-f16"));
-    return { supported: true, hasF16, reason: hasF16 ? "WebGPU + f16 ready" : "WebGPU ready (f32 only)" };
+    return {
+      supported: true,
+      hasF16,
+      deviceMemory: Number(navigator.deviceMemory) || null,
+      hardwareConcurrency: Number(navigator.hardwareConcurrency) || null,
+      maxBufferSize: Number(adapter.limits?.maxBufferSize) || null,
+      reason: hasF16 ? "WebGPU + f16 ready" : "WebGPU ready (f32 only)",
+    };
   } catch (err) {
     return { supported: false, hasF16: false, reason: err?.message || "WebGPU probe failed" };
   }
+}
+
+export function recommendWebLLMModel(gpu, language = "en") {
+  const isArabic = language === "ar";
+  const lowMemory = (gpu?.deviceMemory && gpu.deviceMemory <= 4) ||
+    (gpu?.hardwareConcurrency && gpu.hardwareConcurrency <= 4) ||
+    (gpu?.maxBufferSize && gpu.maxBufferSize < 2_500_000_000);
+  if (lowMemory) return "Llama-3.2-1B-Instruct-q4f32_1-MLC";
+  if (gpu?.hasF16 && (!gpu.deviceMemory || gpu.deviceMemory >= 8)) {
+    return isArabic ? "Qwen2.5-3B-Instruct-q4f16_1-MLC" : "Llama-3.2-3B-Instruct-q4f16_1-MLC";
+  }
+  return isArabic ? "Qwen2.5-3B-Instruct-q4f32_1-MLC" : "Llama-3.2-3B-Instruct-q4f32_1-MLC";
 }
 
 function repairJsonCandidate(str) {
@@ -211,7 +246,6 @@ export class UnifiedAIEngine {
     this.webllmEngine = null;
     this.loadedWebllmModel = null;
     this.webllmLoadingPromise = null;
-    this.onSubscriptionUpdate = null;
     this.onTrialUpdate = null;
   }
 
@@ -314,31 +348,25 @@ export class UnifiedAIEngine {
 
   async callGemini({
     apiKey,
-    subscriptionToken = "",
     trialToken = "",
-    licenseKey = "",
-    templateId = "",
-    feature = "",
     model,
     contents,
     systemInstruction,
     temperature = 0.95,
     maxOutputTokens = 4096,
     responseMimeType = null,
+    useGoogleSearch = false,
   }) {
     const payload = {
       apiKey: (apiKey || "").trim(),
-      subscriptionToken: (subscriptionToken || "").trim(),
       trialToken: (trialToken || "").trim(),
-      licenseKey: (licenseKey || "").trim(),
-      templateId,
-      feature,
       model,
       contents,
       systemInstruction,
       temperature,
       maxOutputTokens: Math.max(maxOutputTokens, 4096),
       responseMimeType,
+      useGoogleSearch: Boolean(useGoogleSearch),
     };
 
     if (this.backendAvailable) {
@@ -353,9 +381,6 @@ export class UnifiedAIEngine {
         err.status = res.status;
         err.retryAfterSec = data.retryAfterSec || null;
         throw err;
-      }
-      if (data.subscription && this.onSubscriptionUpdate) {
-        this.onSubscriptionUpdate(data.subscription);
       }
       if (data.trial && this.onTrialUpdate) {
         this.onTrialUpdate(data.trial);
@@ -383,6 +408,14 @@ export class UnifiedAIEngine {
     };
     if (systemInstruction) reqBody.systemInstruction = { parts: [{ text: systemInstruction }] };
     if (responseMimeType) reqBody.generationConfig.responseMimeType = responseMimeType;
+    if (payload.useGoogleSearch) {
+      reqBody.tools = [{ google_search: {} }];
+      reqBody.systemInstruction = {
+        parts: [{
+          text: `${systemInstruction || ""} Use Google Search when current or changing factual information would materially improve the answer; do not search for self-contained or subjective requests.`.trim(),
+        }],
+      };
+    }
 
     for (let i = 0; i < candidates.length; i++) {
       const cand = candidates[i];
@@ -398,7 +431,13 @@ export class UnifiedAIEngine {
         let txt = parts.filter((p) => p.text && !p.thought).map((p) => p.text).join("").trim();
         if (!txt) txt = parts.filter((p) => p.text).map((p) => p.text).join("").trim();
         if (!txt) continue;
-        return { text: txt, model: cand, latencyMs: Math.round(performance.now() - t0) };
+        const groundingSources = getGroundingSources(data);
+        return {
+          text: txt,
+          model: cand,
+          latencyMs: Math.round(performance.now() - t0),
+          ...(groundingSources.length ? { groundingSources } : {}),
+        };
       }
       if (res.status === 429 || res.status === 503) continue;
       if (i === 0) throw new Error(data.error?.message || data.error || `HTTP ${res.status}`);
@@ -412,11 +451,7 @@ export class UnifiedAIEngine {
 
   async callOpenAICompat({
     apiKey,
-    subscriptionToken = "",
     trialToken = "",
-    licenseKey = "",
-    templateId = "",
-    feature = "",
     endpointUrl,
     model,
     messages,
@@ -425,10 +460,9 @@ export class UnifiedAIEngine {
     jsonMode = false,
   }) {
     const key = (apiKey || "").trim();
-    const subTok = (subscriptionToken || "").trim();
     const trlTok = (trialToken || "").trim();
-    if (!key && !(this.backendAvailable && (subTok || trlTok))) {
-      throw new Error("Please enter your Groq / OpenAI-compatible API key or activate a Cloud Subscription.");
+    if (!key && !(this.backendAvailable && trlTok)) {
+      throw new Error("Please enter your Groq / OpenAI-compatible API key.");
     }
     const url = (endpointUrl || GROQ_DEFAULT_URL).trim();
 
@@ -438,11 +472,7 @@ export class UnifiedAIEngine {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           apiKey: key,
-          subscriptionToken: subTok,
           trialToken: trlTok,
-          licenseKey: (licenseKey || "").trim(),
-          templateId,
-          feature,
           endpointUrl: url,
           model,
           messages,
@@ -457,9 +487,6 @@ export class UnifiedAIEngine {
         err.status = res.status;
         err.retryAfterSec = data.retryAfterSec || null;
         throw err;
-      }
-      if (data.subscription && this.onSubscriptionUpdate) {
-        this.onSubscriptionUpdate(data.subscription);
       }
       if (data.trial && this.onTrialUpdate) {
         this.onTrialUpdate(data.trial);
@@ -532,8 +559,6 @@ export class UnifiedAIEngine {
     orderMode = "dynamic",
     apiConfig,
     maxOutputTokens = 4096,
-    templateId = "",
-    feature = "",
   }) {
     const transcriptLines = historyMessages.map((m) =>
       m.kind === "twist" ? `[SUDDEN EVENT / PLOT TWIST]: ${m.text}` : `[#${m.turn} ${m.voiceName}]: ${m.text}`
@@ -574,17 +599,14 @@ export class UnifiedAIEngine {
     let rawText = "";
     let usedModel = "";
     let latencyMs = 0;
+    let groundingSources = [];
 
     if (apiConfig.cloudProvider === "groq") {
       const groqPrompt =
         prompt + `\n\nWrap the array in a JSON object like {"turns": [...]} or return a raw JSON array.`;
       const res = await this.callOpenAICompat({
         apiKey: apiConfig.groqKey,
-        subscriptionToken: apiConfig.subscriptionToken,
         trialToken: apiConfig.trialToken,
-        licenseKey: apiConfig.licenseKey,
-        templateId,
-        feature,
         endpointUrl: apiConfig.groqEndpoint,
         model: apiConfig.groqModel || GROQ_MODELS[0].id,
         messages: [
@@ -601,21 +623,19 @@ export class UnifiedAIEngine {
     } else {
       const res = await this.callGemini({
         apiKey: apiConfig.geminiKey,
-        subscriptionToken: apiConfig.subscriptionToken,
         trialToken: apiConfig.trialToken,
-        licenseKey: apiConfig.licenseKey,
-        templateId,
-        feature,
         model: apiConfig.batchedGeminiModel || "gemini-2.5-flash-lite",
         contents: [{ role: "user", parts: [{ text: prompt }] }],
         systemInstruction: "You simulate multi-perspective human discussions. Return ONLY strictly valid JSON.",
         temperature: 0.95,
         maxOutputTokens,
         responseMimeType: "application/json",
+        useGoogleSearch: apiConfig.webSearchEnabled,
       });
       rawText = res.text;
       usedModel = res.model;
       latencyMs = res.latencyMs;
+      groundingSources = res.groundingSources || [];
     }
 
     const parsed = safeParseJson(rawText, true);
@@ -639,12 +659,13 @@ export class UnifiedAIEngine {
           message: String(item?.message || item?.text || "").trim(),
           model: `${usedModel} [${roundSize}x batch]`,
           latencyMs: idx === 0 ? latencyMs : 0,
+          ...(idx === 0 && groundingSources.length ? { groundingSources } : {}),
         };
       })
       .filter((entry) => entry.message.length > 0);
   }
 
-  async synthesizeVerdict({ mode, prompt, apiConfig, webllmModel, onWebllmProgress, templateId = "", feature = "" }) {
+  async synthesizeVerdict({ mode, prompt, apiConfig, webllmModel, onWebllmProgress }) {
     const runOnce = async (userPrompt, temp = 0.35) => {
       if (mode === "browser-webllm") {
         const engine = await this.ensureWebLLM(webllmModel, onWebllmProgress);
@@ -656,17 +677,13 @@ export class UnifiedAIEngine {
           temperature: temp,
           max_tokens: 1600,
         });
-        return reply.choices?.[0]?.message?.content || "";
+        return { text: reply.choices?.[0]?.message?.content || "", groundingSources: [] };
       }
 
       if (apiConfig.cloudProvider === "groq") {
         const res = await this.callOpenAICompat({
           apiKey: apiConfig.groqKey,
-          subscriptionToken: apiConfig.subscriptionToken,
           trialToken: apiConfig.trialToken,
-          licenseKey: apiConfig.licenseKey,
-          templateId,
-          feature,
           endpointUrl: apiConfig.groqEndpoint,
           model: apiConfig.groqModel || GROQ_MODELS[0].id,
           messages: [
@@ -677,36 +694,40 @@ export class UnifiedAIEngine {
           maxTokens: 2400,
           jsonMode: true,
         });
-        return res.text;
+        return { text: res.text, groundingSources: [] };
       }
 
       const res = await this.callGemini({
         apiKey: apiConfig.geminiKey,
-        subscriptionToken: apiConfig.subscriptionToken,
         trialToken: apiConfig.trialToken,
-        licenseKey: apiConfig.licenseKey,
-        templateId,
-        feature,
         model: apiConfig.batchedGeminiModel || "gemini-2.5-flash-lite",
         contents: [{ role: "user", parts: [{ text: userPrompt }] }],
         systemInstruction: "You are a sharp decision strategist and analyst. Output valid JSON only.",
         temperature: temp,
         maxOutputTokens: 8192,
         responseMimeType: "application/json",
+        useGoogleSearch: apiConfig.webSearchEnabled,
       });
-      return res.text;
+      return { text: res.text, groundingSources: res.groundingSources || [] };
     };
 
-    const rawFirst = await runOnce(prompt, 0.35);
+    const first = await runOnce(prompt, 0.35);
     try {
-      return safeParseJson(rawFirst, false);
+      const parsed = safeParseJson(first.text, false);
+      if (first.groundingSources.length) parsed.groundingSources = first.groundingSources;
+      return parsed;
     } catch {
       try {
-        const fixPrompt = `Convert this analysis into strictly valid JSON only matching the requested schema. Start immediately with { and end with }:\n\n${rawFirst.slice(0, 2000)}\n\nOriginal request:\n${prompt.slice(0, 1200)}`;
-        const rawRetry = await runOnce(fixPrompt, 0.15);
-        return safeParseJson(rawRetry, false);
+        const fixPrompt = `Convert this analysis into strictly valid JSON only matching the requested schema. Start immediately with { and end with }:\n\n${first.text.slice(0, 2000)}\n\nOriginal request:\n${prompt.slice(0, 1200)}`;
+        const retry = await runOnce(fixPrompt, 0.15);
+        const parsed = safeParseJson(retry.text, false);
+        const groundingSources = [...first.groundingSources, ...retry.groundingSources];
+        if (groundingSources.length) parsed.groundingSources = groundingSources;
+        return parsed;
       } catch {
-        return buildTextFallbackObject(rawFirst);
+        const fallback = buildTextFallbackObject(first.text);
+        if (first.groundingSources.length) fallback.groundingSources = first.groundingSources;
+        return fallback;
       }
     }
   }
@@ -732,9 +753,7 @@ export class UnifiedAIEngine {
     if (apiConfig.cloudProvider === "groq") {
       return this.callOpenAICompat({
         apiKey: apiConfig.groqKey,
-        subscriptionToken: apiConfig.subscriptionToken,
         trialToken: apiConfig.trialToken,
-        licenseKey: apiConfig.licenseKey,
         endpointUrl: apiConfig.groqEndpoint,
         model: apiConfig.groqModel || GROQ_MODELS[0].id,
         messages: [
@@ -748,14 +767,13 @@ export class UnifiedAIEngine {
 
     return this.callGemini({
       apiKey: apiConfig.geminiKey,
-      subscriptionToken: apiConfig.subscriptionToken,
       trialToken: apiConfig.trialToken,
-      licenseKey: apiConfig.licenseKey,
       model: apiConfig.batchedGeminiModel || "gemini-2.5-flash-lite",
       contents: [{ role: "user", parts: [{ text: prompt }] }],
       systemInstruction,
       temperature: 0.85,
       maxOutputTokens: 4096,
+      useGoogleSearch: apiConfig.webSearchEnabled,
     });
   }
 }
