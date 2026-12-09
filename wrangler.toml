@@ -1,0 +1,8 @@
+name = "council-lab"
+compatibility_date = "2026-01-01"
+pages_build_output_dir = "static"
+
+# Optional Cloudflare D1 binding for durable trial sessions & synced run history:
+#   npx wrangler d1 create council-lab-db
+#   npx wrangler d1 execute council-lab-db --remote --file=./cloudflare/schema.sql
+# Without D1 bound, the Edge API automatically falls back to HMAC-signed HttpOnly trial cookies + browser localStorage.

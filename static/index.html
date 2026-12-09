@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="مختبر المجلس — اختبر فكرتك أو قرارك مع خبراء ذكاء اصطناعي متعارضين وخذ الزبدة بخطوات واضحة خلال ٣٠ ثانية." />
+  <meta property="og:title" content="مختبر المجلس — اختبر فكرتك قبل ما تدفع ريالاً واحداً" />
+  <meta property="og:description" content="مجالس ذكاء اصطناعي باللهجة السعودية والخليجية تقيم فكرة مشروعك، تسعيرك، أو قرارك المهني وتطلع لك بالزبدة و٣ خطوات عملية." />
+  <meta property="og:locale" content="ar_SA" />
+  <meta property="og:type" content="website" />
+  <meta name="twitter:card" content="summary" />
+  <meta name="author" content="Abdullah Salem (@WeLx1337)" />
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+  <title>مختبر المجلس — اختبر فكرتك قبل ما تصرف ريالاً واحداً | Council Lab</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./styles.css?v=3.1.0" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark">CL</div>
+        <div>
+          <h1 data-i18n="appTitle">Council Lab</h1>
+          <p class="subtitle" data-i18n="appSubtitle">Stress-test ideas &amp; tough decisions &middot; actionable briefs in 30s</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <div id="enginePickerWrap" class="engine-picker hidden">
+          <select id="engineModeSelect" class="engine-select" aria-label="AI Engine Mode">
+            <option value="batched-api" data-i18n="engBatched">Fast Cloud API (Batched - Saves Quota)</option>
+            <option value="browser-webllm" data-i18n="engWebllm">In-Browser AI (Free &amp; Unlimited)</option>
+          </select>
+          <span id="gpuBadge" class="gpu-badge" title="Hardware detection status">...</span>
+        </div>
+
+        <button id="trialHeaderPill" class="trial-pill hidden" type="button" title="Credit Packs & Free Sessions">🎁 2/2</button>
+        <span id="statusBadge" class="status-badge status-idle">Idle</span>
+        <button id="btnLangToggle" class="btn btn-ghost btn-pill" type="button">English</button>
+        <button id="btnThemeToggle" class="btn btn-ghost btn-pill" type="button">&#9728;&#65039; Light</button>
+        <button id="btnToggleKey" class="btn btn-ghost btn-pill" type="button" title="Developer BYOK Settings">
+          <span data-i18n="apiKeyBtn">&#9881;&#65039; BYOK</span>
+          <span id="keyDot" class="dot dot-warn"></span>
+        </button>
+        <button id="btnToggleHistory" class="btn btn-ghost btn-pill" type="button">
+          <span data-i18n="savedBtn">Saved</span>
+          <span id="runsCountBadge" class="pill-count">0</span>
+        </button>
+        <button id="btnTutorial" class="btn btn-ghost btn-pill" type="button" data-i18n="tutorialBtn">&#10067; Guide</button>
+        <button id="btnProModal" class="btn btn-pro btn-pill hidden" type="button" data-i18n="proBtn">&#128142; Pro</button>
+        <a
+          href="https://github.com/WeLx1337/council-lab"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="btn btn-ghost btn-pill github-pill"
+          title="Open Source on GitHub (@WeLx1337)"
+        >
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
+            <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/>
+          </svg>
+          <span>GitHub</span>
+        </a>
+      </div>
+    </header>
+
+    <!-- Optional Sponsor / Promo Banner -->
+    <div id="sponsorBanner" class="sponsor-banner hidden">
+      <a id="sponsorLink" href="#" target="_blank" rel="noopener noreferrer"></a>
+      <button id="btnDismissSponsor" class="btn btn-ghost btn-sm" type="button">&times;</button>
+    </div>
+
+    <!-- Quick Mode Hero Strip: 1-Click Free Server Sessions -->
+    <section id="heroStrip" class="hero-strip">
+      <div class="hero-copy">
+        <span class="sample-badge" data-i18n="heroBadge">⚡ Quick Mode</span>
+        <strong id="heroTitleText" data-i18n="heroTitle">Test any idea or decision with ready templates — 2 free server sessions in 1 click.</strong>
+        <span id="trialHeroStatus" class="muted" data-i18n="heroSub">Zero API keys needed to try. Bring your own key anytime after.</span>
+      </div>
+      <div class="hero-actions">
+        <button id="btnQuickStartFree" class="btn btn-primary btn-sm" type="button" data-i18n="quickStartBtn">&#9889; Start Free Session (2 left)</button>
+        <button id="btnSampleDemo" class="btn btn-secondary btn-sm" type="button" data-i18n="sampleBtn">&#128065; Watch Sample</button>
+        <button id="btnDismissHero" class="btn btn-ghost btn-sm" type="button" aria-label="Dismiss">&times;</button>
+      </div>
+    </section>
+
+    <!-- WebLLM Model Download Progress Banner -->
+    <section id="webllmProgressBanner" class="webllm-banner hidden">
+      <div class="webllm-banner-inner">
+        <div class="webllm-banner-head">
+          <strong data-i18n="webllmLoadingTitle">Downloading &amp; initializing local AI model...</strong>
+          <span id="webllmProgressPct">0%</span>
+        </div>
+        <div class="progress-track">
+          <div id="webllmProgressBar" class="progress-fill" style="width:0%"></div>
+        </div>
+        <div class="webllm-banner-foot">
+          <span id="webllmProgressText" class="muted">Preparing WebGPU...</span>
+          <span class="muted" data-i18n="webllmCacheNote">Model weights cache locally in your browser for instant future visits.</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- Collapsible BYOK / Engine Settings Drawer -->
+    <section id="keyDrawer" class="drawer hidden">
+      <div class="drawer-inner">
+        <div class="drawer-header">
+          <h3 data-i18n="keyDrawerTitle">Engine &amp; Free API Key Settings (Optional)</h3>
+          <button id="btnCloseKeyDrawer" class="btn btn-ghost btn-sm" type="button" data-i18n="closeBtn">Close</button>
+        </div>
+
+        <div class="byok-grid">
+          <div class="field hidden" id="webllmModelWrap">
+            <label for="webllmModelSelect" data-i18n="lblWebllmModel">Local In-Browser Model (WebGPU)</label>
+            <select id="webllmModelSelect"></select>
+          </div>
+
+          <div class="field">
+            <label for="cloudProviderSelect" data-i18n="lblCloudProv">Cloud Provider (Batched Mode)</label>
+            <select id="cloudProviderSelect">
+              <option value="gemini" data-i18n="optProvGemini">Google Gemini (Free / Pro Tier)</option>
+              <option value="groq" data-i18n="optProvGroq">Groq / OpenAI-Compatible (Free Tier)</option>
+            </select>
+          </div>
+
+          <div class="field" id="geminiKeyWrap">
+            <label for="apiKeyInput">
+              <span data-i18n="apiKeyLabel">Gemini API Key</span>
+              <span id="keyModeHint" class="muted"></span>
+            </label>
+            <input id="apiKeyInput" type="password" placeholder="AIza... or AQ..." autocomplete="off" />
+          </div>
+
+          <div class="field hidden" id="batchedGeminiWrap">
+            <label for="batchedGeminiModelSelect" data-i18n="lblBatchedModel">Batched Gemini Model</label>
+            <select id="batchedGeminiModelSelect"></select>
+          </div>
+
+          <div class="field hidden" id="groqKeyWrap">
+            <label for="groqKeyInput" data-i18n="groqKeyLabel">Groq / OpenAI-Compatible API Key</label>
+            <input id="groqKeyInput" type="password" placeholder="gsk_..." autocomplete="off" />
+          </div>
+
+          <div class="field hidden" id="groqModelWrap">
+            <label for="groqModelSelect" data-i18n="groqModelLabel">Groq / Compatible Model</label>
+            <select id="groqModelSelect"></select>
+          </div>
+
+          <div class="field hidden" id="groqUrlWrap">
+            <label for="groqEndpointInput" data-i18n="groqUrlLabel">Endpoint URL</label>
+            <input id="groqEndpointInput" type="text" value="https://api.groq.com/openai/v1/chat/completions" />
+          </div>
+        </div>
+
+        <div class="field-inline-end mt-xs">
+          <button id="btnSaveKey" class="btn btn-primary btn-sm" type="button" data-i18n="saveKeyBtn">Save Locally</button>
+          <button id="btnTestKey" class="btn btn-secondary btn-sm" type="button" data-i18n="testKeyBtn">Test Connection</button>
+          <button id="btnClearKey" class="btn btn-ghost btn-sm" type="button" data-i18n="clearKeyBtn">Clear Keys</button>
+          <span id="keyTestResult" class="muted"></span>
+        </div>
+
+        <div class="key-help muted mt-xs">
+          <span data-i18n="keyPrivacyNote">Stored only in your browser (localStorage), never sent to a database. Get free keys from</span>
+          <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>
+          &middot;
+          <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">Groq Console</a>.
+        </div>
+      </div>
+    </section>
+
+    <!-- Saved Runs Drawer -->
+    <section id="runsDrawer" class="drawer hidden">
+      <div class="drawer-inner">
+        <div class="drawer-header">
+          <h3 data-i18n="savedHeader">Saved Sessions</h3>
+          <button id="btnCloseRuns" class="btn btn-ghost btn-sm" type="button" data-i18n="closeBtn">Close</button>
+        </div>
+        <div id="savedRunsList" class="saved-runs-list"></div>
+      </div>
+    </section>
+
+    <main class="workspace">
+      <aside class="panel config-panel">
+        <!-- Template / Mode Switcher -->
+        <section class="card">
+          <div class="card-header">
+            <h2 data-i18n="secTemplate">1. Choose Council / Mode</h2>
+            <span id="templateBadge" class="template-badge"></span>
+          </div>
+          <div id="templatePills" class="template-pills"></div>
+          <p id="templateDesc" class="template-desc muted"></p>
+          <button id="btnOpenAiArchitect" class="btn btn-secondary btn-sm architect-trigger-btn mt-xs" type="button" data-i18n="openAiArchitectBtn">
+            &#10024; Build Custom Council with AI (Q&amp;A)
+          </button>
+        </section>
+
+        <!-- Prompt / Starting Idea -->
+        <section class="card card-accent">
+          <div class="card-header">
+            <h2 data-i18n="secTrigger">2. Your Idea or Decision</h2>
+            <span id="triggerCharCount" class="char-count muted">0 / 2000</span>
+          </div>
+          <textarea id="triggerInput" dir="auto" rows="3" maxlength="2000"></textarea>
+          <div id="starterChips" class="starter-chips"></div>
+        </section>
+
+        <!-- Simple vs Advanced Mode Toggle -->
+        <button id="btnToggleAdvanced" class="btn btn-ghost btn-sm advanced-toggle-btn" type="button" aria-expanded="false">
+          <span data-i18n="showAdvancedBtn">&#9881;&#65039; Customize Personas &amp; Settings</span>
+          <span id="advancedSummaryBadge" class="template-badge">4 Personas</span>
+        </button>
+
+        <div id="advancedControlsWrap" class="advanced-controls hidden">
+          <section class="card">
+            <div class="field" style="margin-bottom:10px;">
+              <label for="contextInput" data-i18n="lblSetting">Setting / Context</label>
+              <input id="contextInput" dir="auto" type="text" />
+            </div>
+            <div class="card-header">
+              <h2 data-i18n="secControls">3. Panel Controls</h2>
+              <div class="btn-row">
+                <button id="btnRandomizeAll" class="btn btn-secondary btn-sm" type="button" data-i18n="randAllBtn">&#127922; Randomize</button>
+                <button id="btnResetAll" class="btn btn-ghost btn-sm" type="button" data-i18n="resetAllBtn">&#8634; Reset</button>
+              </div>
+            </div>
+            <div class="controls-grid">
+              <div class="field">
+                <label for="maxTurnsInput" data-i18n="lblTurns">Turns</label>
+                <input id="maxTurnsInput" type="number" min="4" max="40" value="12" />
+              </div>
+              <div class="field">
+                <label for="orderSelect" data-i18n="lblOrder">Order</label>
+                <select id="orderSelect">
+                  <option value="dynamic" selected data-i18n="optDynamic">Dynamic</option>
+                  <option value="round_robin" data-i18n="optRoundRobin">Round-Robin</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="delaySelect" data-i18n="lblPace">Pacing</label>
+                <select id="delaySelect">
+                  <option value="800" data-i18n="optFast">Fast (0.8s)</option>
+                  <option value="1800" selected data-i18n="optBalanced">Balanced (1.8s)</option>
+                  <option value="4500" data-i18n="optSafe">Safe (4.5s)</option>
+                </select>
+              </div>
+            </div>
+            <div class="two-col mt-xs">
+              <div class="field">
+                <label for="aiLangSelect" data-i18n="lblAiLang">AI Language</label>
+                <select id="aiLangSelect">
+                  <option value="match" selected data-i18n="optMatchUi">Match UI Language</option>
+                  <option value="en">English</option>
+                  <option value="ar">العربية (Arabic)</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="msgLengthSelect" data-i18n="lblMsgLength">Message Length</label>
+                <select id="msgLengthSelect">
+                  <option value="none" selected data-i18n="optLenNone">No Level (Default)</option>
+                  <option value="short" data-i18n="optLenShort">Short (1–2 sentences)</option>
+                  <option value="medium" data-i18n="optLenMedium">Medium (2–4 sentences)</option>
+                  <option value="long" data-i18n="optLenLong">Long (4–7 sentences)</option>
+                </select>
+              </div>
+            </div>
+            <label class="checkbox-row mt-xs">
+              <input id="humanIllusionToggle" type="checkbox" />
+              <span data-i18n="lblHumanIllusion">Inner-Voice Mode — participants act without knowing others are AI</span>
+            </label>
+          </section>
+
+          <!-- Dynamic Personas Header + Stack (2-6 personas) -->
+          <div class="panel-header-row">
+            <span class="muted" id="personasCountLabel">4 Personas</span>
+            <button id="btnAddPersona" class="btn btn-secondary btn-sm" type="button" data-i18n="addPersonaBtn">+ Add Persona</button>
+          </div>
+          <div id="voicesContainer" class="voices-stack"></div>
+        </div>
+
+        <div class="launch-bar">
+          <button id="btnStart" class="btn btn-primary btn-lg" type="button" data-i18n="startBtn">&#9654; Start Council Debate</button>
+          <button id="btnStep" class="btn btn-secondary" type="button" data-i18n="stepBtn">Step +1</button>
+        </div>
+      </aside>
+
+      <!-- Stage -->
+      <section class="panel stage-panel">
+        <div class="stage-toolbar">
+          <div class="tabs">
+            <button class="tab active" data-tab="live" type="button">
+              <span data-i18n="tabLive">Live Debate</span>
+              <span id="turnCounterPill" class="pill-count">0 / 12</span>
+            </button>
+            <button class="tab" data-tab="verdict" type="button">
+              <span data-i18n="tabVerdict">Actionable Brief</span>
+              <span id="verdictDot" class="dot dot-off"></span>
+            </button>
+            <button id="tabArenaBtn" class="tab" data-tab="arena" type="button" data-i18n="tabArena">&#9876;&#65039; Arena Compare</button>
+            <button class="tab" data-tab="history" type="button" data-i18n="tabHistory">Full Transcript</button>
+          </div>
+          <div class="run-actions">
+            <button id="btnPauseResume" class="btn btn-secondary btn-sm hidden" type="button">Pause</button>
+            <button id="btnStopAnalyze" class="btn btn-warning btn-sm hidden" type="button" data-i18n="stopBtn">Stop &amp; Summarize</button>
+            <button id="btnExtend" class="btn btn-secondary btn-sm hidden" type="button" data-i18n="extendBtn">+4 Turns</button>
+            <button id="btnClearStage" class="btn btn-ghost btn-sm" type="button" data-i18n="clearBtn">Clear</button>
+          </div>
+        </div>
+
+        <div id="voiceStrip" class="voice-strip"></div>
+        <div id="errorBanner" class="error-banner hidden"></div>
+
+        <div id="tab-live" class="tab-pane active">
+          <div id="liveStream" class="chat-stream"></div>
+          <div id="typingIndicator" class="typing-indicator hidden">
+            <span class="typing-dots"><span></span><span></span><span></span></span>
+            <span id="typingLabel">Thinking...</span>
+          </div>
+          <form id="twistForm" class="twist-bar">
+            <input id="twistInput" dir="auto" type="text" data-i18n-ph="twistPh" placeholder="Optional: inject a constraint or plot twist..." />
+            <button class="btn btn-secondary btn-sm" type="submit" data-i18n="twistBtn">&#9889; Inject Twist</button>
+          </form>
+        </div>
+
+        <div id="tab-verdict" class="tab-pane">
+          <div id="verdictToolbar" class="analysis-toolbar hidden">
+            <button id="btnCopyShareLink" class="btn btn-primary btn-sm" type="button" data-i18n="copyShareLinkBtn">&#128279; Copy Share Link</button>
+            <button id="btnCopyVerdict" class="btn btn-secondary btn-sm" type="button" data-i18n="copyVerdictBtn">&#128203; Copy Text</button>
+            <button id="btnExportPng" class="btn btn-secondary btn-sm" type="button" data-i18n="exportPngBtn">&#128444;&#65039; Share Card (PNG)</button>
+            <button id="btnPrintBrief" class="btn btn-secondary btn-sm" type="button" data-i18n="printBriefBtn">&#128424;&#65039; Print / PDF</button>
+            <button id="btnReanalyze" class="btn btn-ghost btn-sm" type="button" data-i18n="reanalyzeBtn">&#128260; Re-synthesize</button>
+          </div>
+          <div id="verdictContent" class="analysis-content"></div>
+        </div>
+
+        <div id="tab-arena" class="tab-pane">
+          <div class="arena-toolbar">
+            <div class="field">
+              <label for="arenaPanelA" data-i18n="arenaLblA">Panel A</label>
+              <select id="arenaPanelA"></select>
+            </div>
+            <span class="arena-vs">VS</span>
+            <div class="field">
+              <label for="arenaPanelB" data-i18n="arenaLblB">Panel B</label>
+              <select id="arenaPanelB"></select>
+            </div>
+            <button id="btnRunArena" class="btn btn-primary btn-sm" type="button" data-i18n="arenaRunBtn">&#9876;&#65039; Run Arena Compare</button>
+          </div>
+          <div id="arenaContent" class="analysis-content"></div>
+        </div>
+
+        <div id="tab-history" class="tab-pane">
+          <div class="history-toolbar">
+            <input id="historySearch" dir="auto" type="search" data-i18n-ph="searchPh" placeholder="Search full transcript..." />
+            <div class="btn-row">
+              <button id="btnCopyMd" class="btn btn-secondary btn-sm" type="button" data-i18n="copyMdBtn">Copy Markdown</button>
+              <button id="btnDownloadMd" class="btn btn-secondary btn-sm" type="button" data-i18n="downloadMdBtn">Download .md</button>
+            </div>
+          </div>
+          <div id="historyTranscript" class="history-transcript"></div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <div class="footer-main">
+        <div class="footer-credits">
+          <span>
+            <span data-i18n="builtBy">Built by</span>
+            <a href="https://github.com/WeLx1337/" target="_blank" rel="noopener noreferrer" class="footer-link">Abdullah Salem (@WeLx1337)</a>
+          </span>
+          <span class="footer-sep" aria-hidden="true">&middot;</span>
+          <a href="https://github.com/WeLx1337/council-lab" target="_blank" rel="noopener noreferrer" class="footer-link">
+            <span data-i18n="openSourceOnGitHub">Open source on GitHub</span> (WeLx1337/council-lab)
+          </a>
+          <span class="footer-sep" aria-hidden="true">&middot;</span>
+          <span>
+            <span class="muted" data-i18n="alsoBuilt">More by @WeLx1337:</span>
+            <a href="https://github.com/WeLx1337/X.com-reader" target="_blank" rel="noopener noreferrer" class="footer-link">X.com Reader</a>
+          </span>
+        </div>
+        <span class="muted footer-disclaimer" data-i18n="footerDisclaimer">AI-generated perspectives for brainstorming &amp; exploration only — not financial, legal, or medical advice.</span>
+      </div>
+      <div class="btn-row">
+        <button id="btnLegalModal" class="btn btn-ghost btn-sm" type="button" data-i18n="legalBtn">Privacy &amp; Terms</button>
+      </div>
+    </footer>
+  </div>
+
+  <!-- Privacy, Terms & AI Disclaimer Modal -->
+  <div id="legalModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="legalTitle">
+    <div class="tutorial-modal">
+      <div class="tutorial-head">
+        <strong id="legalTitle" data-i18n="legalTitle">Privacy Policy, Terms &amp; AI Disclaimer</strong>
+        <button id="btnCloseLegal" class="btn btn-ghost btn-sm" type="button">&times;</button>
+      </div>
+      <div id="legalBody" class="legal-body"></div>
+      <div class="tutorial-foot mt-xs">
+        <span></span>
+        <button id="btnCloseLegalBottom" class="btn btn-primary btn-sm" type="button" data-i18n="closeBtn">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Credit Packs & White-Label Modal -->
+  <div id="proModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="proTitle">
+    <div class="tutorial-modal" style="max-width:680px;">
+      <div class="tutorial-head">
+        <strong id="proTitle" data-i18n="proModalTitle">&#128142; Council Lab Credit Packs (Pay-As-You-Go)</strong>
+        <button id="btnClosePro" class="btn btn-ghost btn-sm" type="button">&times;</button>
+      </div>
+
+      <div class="pricing-grid pricing-3col">
+        <div class="pricing-card">
+          <div class="pricing-head">
+            <strong data-i18n="planFreeTitle">Free Tier</strong>
+            <span class="pricing-price">$0</span>
+          </div>
+          <ul class="pricing-list">
+            <li data-i18n="planFree1">2 Free Server Sessions</li>
+            <li data-i18n="planFree2">Unlimited BYOK (Core Templates)</li>
+            <li data-i18n="planFree3">Watermarked PNG Share Cards</li>
+            <li data-i18n="planFree4">Share Links &amp; Markdown</li>
+          </ul>
+        </div>
+        <div class="pricing-card featured">
+          <div class="pricing-head">
+            <strong data-i18n="planStarterTitle">&#9889; Starter Pack</strong>
+            <span class="pricing-price" data-i18n="planStarterPrice">$9 / 35 SAR</span>
+          </div>
+          <ul class="pricing-list">
+            <li data-i18n="planStarter1">25 Non-Expiring Credits</li>
+            <li data-i18n="planStarter2">All 4 Pro Packs &amp; Arena Mode</li>
+            <li data-i18n="planStarter3">Cloud History Sync Across Devices</li>
+            <li data-i18n="planStarter4">Zero API Keys Required</li>
+          </ul>
+          <a id="btnStarterCheckout" class="btn btn-primary btn-sm mt-xs hidden" style="width:100%;justify-content:center;" href="#" target="_blank" rel="noopener noreferrer" data-i18n="starterCheckoutBtn">Buy 25 Credits</a>
+        </div>
+        <div class="pricing-card featured">
+          <div class="pricing-head">
+            <strong data-i18n="planProTitle">&#128142; Founder Pack</strong>
+            <span class="pricing-price" data-i18n="planProPrice">$25 / 95 SAR</span>
+          </div>
+          <ul class="pricing-list">
+            <li data-i18n="planPro1">100 Non-Expiring Credits</li>
+            <li data-i18n="planPro2">All Starter Pack Features</li>
+            <li data-i18n="planPro3">White-Label PNG &amp; PDF (No Watermark)</li>
+            <li data-i18n="planPro4">Priority Cloud History Sync</li>
+          </ul>
+          <a id="btnFounderCheckout" class="btn btn-pro btn-sm mt-xs hidden" style="width:100%;justify-content:center;" href="#" target="_blank" rel="noopener noreferrer" data-i18n="founderCheckoutBtn">Buy 100 Credits</a>
+        </div>
+      </div>
+
+      <div class="sub-card">
+        <div class="sub-card-head">
+          <strong data-i18n="subTitle">&#9729;&#65039; Pay-As-You-Go Credits — Never Expire</strong>
+          <span id="subBadgePill" class="template-badge">Free / BYOK</span>
+        </div>
+        <p id="subStatusDesc" class="muted" style="margin:4px 0 8px;font-size:12px;" data-i18n="subDesc">
+          No recurring monthly fee — credits never expire. ~4 credits = 1 full 12-turn council + Actionable Brief.
+        </p>
+        <div class="field-inline-end">
+          <a id="btnSubCheckout" class="btn btn-primary btn-sm hidden" href="#" target="_blank" rel="noopener noreferrer" data-i18n="subCheckoutBtn">Get Credits</a>
+          <button id="btnDemoSubscribe" class="btn btn-primary btn-sm hidden" type="button" data-i18n="demoSubBtn">Try Demo Pack (25 Credits)</button>
+        </div>
+        <div class="field mt-xs">
+          <label for="subTokenInput" data-i18n="lblSubToken">Already purchased? Paste your Access Token (sub_...)</label>
+          <div class="btn-row">
+            <input id="subTokenInput" type="text" placeholder="sub_..." autocomplete="off" />
+            <button id="btnRestoreSub" class="btn btn-secondary btn-sm" type="button" data-i18n="restoreSubBtn">Activate</button>
+            <button id="btnLogoutSub" class="btn btn-ghost btn-sm hidden" type="button" data-i18n="logoutSubBtn">Sign Out</button>
+          </div>
+          <span id="subActionMsg" class="muted" style="font-size:12px;"></span>
+        </div>
+      </div>
+
+      <p id="proStatusText" class="muted" style="margin:10px 0 8px;font-size:12px;"></p>
+
+      <div class="two-col mt-xs">
+        <div class="field" id="whiteLabelFieldWrap">
+          <label for="whiteLabelInput" data-i18n="lblWhiteLabel">Brand / Footer Name (Founder Pack)</label>
+          <input id="whiteLabelInput" type="text" placeholder="Council Lab" maxlength="36" />
+        </div>
+        <div class="field">
+          <label for="licenseKeyInput" data-i18n="lblLicenseKey">Pro License Key (LemonSqueezy / Gumroad)</label>
+          <input id="licenseKeyInput" type="text" placeholder="CLAB-PRO-XXXX-XXXX" autocomplete="off" />
+        </div>
+      </div>
+      <div class="field-inline-end mt-xs">
+        <button id="btnActivatePro" class="btn btn-secondary btn-sm" type="button" data-i18n="activateProBtn">Activate / Save</button>
+        <button id="btnClearPro" class="btn btn-ghost btn-sm" type="button" data-i18n="clearProBtn">Reset</button>
+        <span id="proActivateMsg" class="muted"></span>
+      </div>
+    </div>
+  </div>
+
+  <!-- AI Custom Council Builder Q&A Modal -->
+  <div id="aiArchitectModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="aiArchitectTitle">
+    <div class="tutorial-modal" style="max-width:560px;">
+      <div class="tutorial-head">
+        <strong id="aiArchitectTitle" data-i18n="archModalTitle">&#10024; Design Your Council with AI</strong>
+        <button id="btnCloseAiArchitect" class="btn btn-ghost btn-sm" type="button">&times;</button>
+      </div>
+      <p class="muted" style="margin:4px 0 10px;font-size:12px;" data-i18n="archModalSub">
+        Answer a few quick questions and AI will build tailored personas, names, viewpoints, and debate rules for you.
+      </p>
+      <form id="aiArchitectForm" style="display:flex;flex-direction:column;gap:10px;">
+        <div class="field">
+          <label for="archGoalInput" data-i18n="archQ1Label">1. What is your topic, project, or goal?</label>
+          <textarea id="archGoalInput" dir="auto" rows="2"></textarea>
+          <div id="archGoalChips" class="starter-chips" style="margin-top:6px;"></div>
+        </div>
+        <div class="two-col">
+          <div class="field">
+            <label for="archToneSelect" data-i18n="archQ2Label">2. Preferred discussion style</label>
+            <select id="archToneSelect">
+              <option value="balanced" data-i18n="archToneBalanced">Balanced &amp; Honest</option>
+              <option value="sharp" data-i18n="archToneSharp">Tough Critic &amp; Stress-Test</option>
+              <option value="supportive" data-i18n="archToneSupportive">Warm &amp; Encouraging</option>
+              <option value="bold" data-i18n="archToneBold">Bold, Creative &amp; Out-of-the-Box</option>
+              <option value="casual" data-i18n="archToneCasual">Friendly Coffee-Shop Chat</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="archCountSelect" data-i18n="archQ3Label">3. How many members?</label>
+            <select id="archCountSelect">
+              <option value="3">3</option>
+              <option value="4" selected>4</option>
+              <option value="5">5</option>
+              <option value="6">6</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label for="archPrefsInput" data-i18n="archQ4Label">4. Any specific roles, perspectives, or rules you want?</label>
+          <input id="archPrefsInput" dir="auto" type="text" data-i18n-ph="archQ4Ph" placeholder="e.g. include a skeptical buyer, finance nerd, zero jargon..." />
+        </div>
+        <label class="checkbox-row">
+          <input id="archFillPromptToggle" type="checkbox" checked />
+          <span data-i18n="archFillPromptLbl">Also write a ready starter idea based on my answers</span>
+        </label>
+        <div class="field-inline-end">
+          <span id="archStatusMsg" class="muted" style="font-size:12px;flex:1;"></span>
+          <button id="btnCancelAiArchitect" class="btn btn-ghost btn-sm" type="button" data-i18n="closeBtn">Close</button>
+          <button id="btnRunAiArchitect" class="btn btn-primary btn-sm" type="submit" data-i18n="archBuildBtn">&#10024; Build My Council</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Interactive Anchored Spotlight & Floating Tutorial Popover -->
+  <div id="tourSpotlight" class="tour-spotlight hidden" aria-hidden="true"></div>
+  <div id="tutorialModal" class="tour-popover hidden" role="dialog" aria-modal="true" aria-labelledby="tutorialTitle">
+    <div class="tutorial-head">
+      <span id="tutorialStepCounter" class="template-badge">Step 1 / 5</span>
+      <button id="btnCloseTutorial" class="btn btn-ghost btn-sm" type="button">&times;</button>
+    </div>
+    <div class="tour-title-row">
+      <span id="tutorialIcon" class="tutorial-icon" style="margin:0;">&#129504;</span>
+      <h2 id="tutorialTitle" style="margin:0;font-size:16px;"></h2>
+    </div>
+    <p id="tutorialBody" class="tutorial-body mt-xs"></p>
+    <div id="tutorialTip" class="tutorial-tip"></div>
+    <div id="tutorialDots" class="tutorial-dots"></div>
+    <div class="tutorial-foot">
+      <button id="btnTourSkip" class="btn btn-ghost btn-sm" type="button" data-i18n="tourSkip">Skip</button>
+      <div class="btn-row">
+        <button id="btnTourPrev" class="btn btn-secondary btn-sm" type="button" data-i18n="tourPrev">Back</button>
+        <button id="btnTourNext" class="btn btn-primary btn-sm" type="button" data-i18n="tourNext">Next</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./app.js?v=3.1.0"></script>
+</body>
+</html>

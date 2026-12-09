@@ -1,0 +1,12 @@
+.env
+.dev.vars
+runs/
+data/
+*.db
+*.db-wal
+*.db-shm
+__pycache__/
+*.pyc
+.wrangler/
+node_modules/
+.DS_Store

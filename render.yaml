@@ -1,0 +1,26 @@
+services:
+  - type: web
+    name: council-lab
+    runtime: python
+    buildCommand: ""
+    startCommand: python server.py
+    healthCheckPath: /health
+    disk:
+      name: council-data
+      mountPath: /opt/render/project/src/data
+      sizeGB: 1
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: DATA_DIR
+        value: /opt/render/project/src/data
+      - key: ALLOW_SERVER_KEY
+        value: "false"
+      - key: ALLOW_GUEST_TRIAL
+        value: "true"
+      - key: TRUST_PROXY_HEADERS
+        value: "true"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ADMIN_SECRET
+        generateValue: true

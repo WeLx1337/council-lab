@@ -1,0 +1,195 @@
+"""Upstream Gemini and OpenAI-compatible REST proxy calls."""
+
+from __future__ import annotations
+
+import json
+import re
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+
+from backend import config
+from backend.security import NoRedirectHandler, UpstreamAPIError, validate_openai_endpoint
+
+
+def parse_retry_after_seconds(err_body: str) -> int | None:
+    for pattern in (r'"retryDelay"\s*:\s*"(\d+(?:\.\d+)?)s"', r"Please retry in (\d+(?:\.\d+)?)s"):
+        match = re.search(pattern, err_body)
+        if match:
+            return max(1, int(float(match.group(1)) + 1))
+    return None
+
+
+def extract_gemini_text(data: dict) -> str:
+    candidates = data.get("candidates") or []
+    if not candidates:
+        prompt_fb = data.get("promptFeedback")
+        if prompt_fb:
+            raise UpstreamAPIError(f"Blocked by safety filter: {json.dumps(prompt_fb)}", status_code=400)
+        raise UpstreamAPIError(f"Empty candidates from Gemini API: {json.dumps(data)[:350]}")
+    cand = candidates[0]
+    parts = ((cand.get("content") or {}).get("parts")) or []
+    texts = [p.get("text", "") for p in parts if isinstance(p, dict) and "text" in p and not p.get("thought")]
+    if not texts:
+        texts = [p.get("text", "") for p in parts if isinstance(p, dict) and "text" in p]
+    result = "".join(texts).strip()
+    if not result:
+        finish_reason = cand.get("finishReason", "UNKNOWN")
+        raise UpstreamAPIError(f"Model returned empty text (finishReason={finish_reason}).")
+    return result
+
+
+def call_gemini_rest(
+    *,
+    api_key: str,
+    model: str,
+    contents: list[dict],
+    system_instruction: str | None = None,
+    temperature: float = 0.95,
+    max_output_tokens: int = 4096,
+    response_mime_type: str | None = None,
+    budget_sec: float = config.MAX_GENERATION_BUDGET_SEC,
+) -> dict:
+    clean_model = model.strip().removeprefix("models/")
+    candidates = [clean_model] + [m for m in config.FALLBACK_MODELS if m != clean_model]
+    if response_mime_type == "application/json":
+        candidates = [m for m in candidates if not m.startswith("gemma")] or candidates
+
+    effective_max_tokens = max(int(max_output_tokens), 4096)
+    payload: dict = {
+        "contents": contents,
+        "generationConfig": {
+            "temperature": temperature,
+            "maxOutputTokens": effective_max_tokens,
+        },
+    }
+    if system_instruction:
+        payload["systemInstruction"] = {"parts": [{"text": system_instruction}]}
+    if response_mime_type:
+        payload["generationConfig"]["responseMimeType"] = response_mime_type
+
+    body = json.dumps(payload).encode("utf-8")
+    deadline = time.monotonic() + max(5.0, budget_sec)
+    last_503_msg = ""
+    last_429_msg = ""
+    min_429_retry: int | None = None
+    last_err_msg = ""
+
+    for cand_idx, cand_model in enumerate(candidates):
+        if time.monotonic() >= deadline:
+            break
+        encoded = urllib.parse.quote(cand_model, safe="-._")
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{encoded}:generateContent"
+        attempts = 2 if cand_idx == 0 else 1
+        for attempt in range(attempts):
+            remaining_sec = deadline - time.monotonic()
+            if remaining_sec <= 1.0:
+                break
+            req_timeout = min(25.0, remaining_sec)
+            req = urllib.request.Request(
+                url,
+                data=body,
+                method="POST",
+                headers={
+                    "Content-Type": "application/json",
+                    "x-goog-api-key": api_key,
+                },
+            )
+            t0 = time.perf_counter()
+            try:
+                with urllib.request.urlopen(req, timeout=req_timeout) as resp:
+                    data = json.loads(resp.read().decode("utf-8"))
+                    res = {
+                        "text": extract_gemini_text(data),
+                        "model": cand_model,
+                        "latencyMs": int((time.perf_counter() - t0) * 1000),
+                    }
+                    if cand_model != clean_model:
+                        res["fallbackFrom"] = clean_model
+                    return res
+            except UpstreamAPIError as exc:
+                last_err_msg = str(exc)
+                break
+            except urllib.error.HTTPError as exc:
+                err_body = exc.read().decode("utf-8", errors="replace")
+                msg = f"HTTP {exc.code}: {err_body}"
+                last_err_msg = msg
+                if exc.code == 429:
+                    retry_sec = parse_retry_after_seconds(err_body) or 60
+                    last_429_msg = msg
+                    if min_429_retry is None or retry_sec < min_429_retry:
+                        min_429_retry = retry_sec
+                    break
+                if exc.code == 503:
+                    last_503_msg = msg
+                    if attempt == 0 and cand_idx == 0 and (deadline - time.monotonic()) > 4.0:
+                        time.sleep(1.5)
+                        continue
+                    break
+                if cand_idx > 0:
+                    break
+                raise UpstreamAPIError(msg, status_code=502) from exc
+            except (urllib.error.URLError, TimeoutError) as exc:
+                last_err_msg = f"Network/timeout error on {cand_model}: {exc}"
+                break
+
+    if last_429_msg:
+        raise UpstreamAPIError(last_429_msg, status_code=429, retry_after_sec=min_429_retry)
+    if last_503_msg:
+        raise UpstreamAPIError(last_503_msg, status_code=503, retry_after_sec=10)
+    raise UpstreamAPIError(last_err_msg or "Upstream Gemini request timed out.")
+
+
+def call_openai_compat_rest(
+    *,
+    api_key: str,
+    endpoint_url: str,
+    model: str,
+    messages: list[dict],
+    temperature: float = 0.9,
+    max_tokens: int = 2048,
+    json_mode: bool = False,
+) -> dict:
+    safe_url = validate_openai_endpoint(endpoint_url)
+    payload: dict = {
+        "model": model,
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+    }
+    if json_mode:
+        payload["response_format"] = {"type": "json_object"}
+
+    req = urllib.request.Request(
+        safe_url,
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+            "User-Agent": "CouncilLab/2.2",
+        },
+    )
+    opener = urllib.request.build_opener(NoRedirectHandler)
+    t0 = time.perf_counter()
+    try:
+        with opener.open(req, timeout=40) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            text = ((data.get("choices") or [{}])[0].get("message") or {}).get("content", "").strip()
+            if not text:
+                raise UpstreamAPIError("OpenAI-compatible endpoint returned empty text.")
+            return {
+                "text": text,
+                "model": model,
+                "latencyMs": int((time.perf_counter() - t0) * 1000),
+            }
+    except UpstreamAPIError:
+        raise
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace")
+        if exc.code == 429:
+            raise UpstreamAPIError(f"HTTP 429: {err_body}", status_code=429, retry_after_sec=30) from exc
+        raise UpstreamAPIError(f"HTTP {exc.code}: {err_body}", status_code=502) from exc
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise UpstreamAPIError(f"Network/timeout error: {exc}", status_code=502) from exc
