@@ -155,20 +155,24 @@ def call_gemini_rest(
                         res["fallbackFrom"] = clean_model
                     return res
             except UpstreamAPIError as exc:
-                last_err_msg = str(exc)
+                if not last_err_msg or cand_idx == 0:
+                    last_err_msg = str(exc)
                 break
             except urllib.error.HTTPError as exc:
                 err_body = exc.read().decode("utf-8", errors="replace")
                 msg = f"HTTP {exc.code}: {err_body}"
-                last_err_msg = msg
+                if not last_err_msg or cand_idx == 0:
+                    last_err_msg = msg
                 if exc.code == 429:
                     retry_sec = parse_retry_after_seconds(err_body) or 60
-                    last_429_msg = msg
+                    if not last_429_msg or cand_idx == 0:
+                        last_429_msg = msg
                     if min_429_retry is None or retry_sec < min_429_retry:
                         min_429_retry = retry_sec
                     break
                 if exc.code == 503:
-                    last_503_msg = msg
+                    if not last_503_msg or cand_idx == 0:
+                        last_503_msg = msg
                     if attempt == 0 and cand_idx == 0 and (deadline - time.monotonic()) > 4.0:
                         time.sleep(1.5)
                         continue
@@ -177,7 +181,8 @@ def call_gemini_rest(
                     break
                 raise UpstreamAPIError(msg, status_code=502) from exc
             except (urllib.error.URLError, TimeoutError) as exc:
-                last_err_msg = f"Network/timeout error on {cand_model}: {exc}"
+                if not last_err_msg or cand_idx == 0:
+                    last_err_msg = f"Network/timeout error on {cand_model}: {exc}"
                 break
 
     if last_429_msg:

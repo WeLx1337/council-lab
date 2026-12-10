@@ -9,7 +9,6 @@
 const CURATED_MODELS = [
   { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash Lite (Fast & Cost-Efficient)" },
   { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (High Reasoning)" },
-  { id: "gemini-2.0-flash", label: "Gemini 2.0 Flash (Secondary Fallback)" },
 ];
 
 const FALLBACK_MODELS = CURATED_MODELS.map((m) => m.id);
@@ -492,6 +491,9 @@ async function callGeminiEdge({
   let lastStatus = 502;
   let lastErr = "Upstream Gemini call failed.";
   let retryAfterSec = null;
+  let primaryStatus = null;
+  let primaryErr = "";
+  let primaryRetryAfterSec = null;
 
   for (let i = 0; i < candidates.length; i++) {
     const cand = candidates[i];
@@ -531,6 +533,7 @@ async function callGeminiEdge({
       }
       if (!text) {
         lastErr = "Model returned empty text.";
+        if (i === 0 && !primaryErr) primaryErr = lastErr;
         continue;
       }
       const groundingChunks = data?.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
@@ -554,18 +557,29 @@ async function callGeminiEdge({
 
     lastStatus = res.status === 429 || res.status === 503 ? res.status : 502;
     lastErr = data?.error?.message || `HTTP ${res.status}: ${rawTxt.slice(0, 220)}`;
+    if (i === 0) {
+      primaryStatus = lastStatus;
+      primaryErr = lastErr;
+    }
     if (res.status === 429) {
       retryAfterSec = 60;
+      if (i === 0) primaryRetryAfterSec = 60;
       continue;
     }
     if (res.status === 503) {
       retryAfterSec = 10;
+      if (i === 0) primaryRetryAfterSec = 10;
       continue;
     }
     if (i === 0) break;
   }
 
-  return { ok: false, status: lastStatus, error: lastErr, retryAfterSec };
+  return {
+    ok: false,
+    status: primaryStatus ?? lastStatus,
+    error: primaryErr || lastErr,
+    retryAfterSec: primaryRetryAfterSec ?? retryAfterSec,
+  };
 }
 
 async function callOpenAiCompatEdge({

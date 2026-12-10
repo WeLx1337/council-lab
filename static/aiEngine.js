@@ -38,7 +38,6 @@ const GROQ_WEB_SEARCH_MODELS = new Set([
 const GEMINI_FALLBACK_MODELS = [
   "gemini-2.5-flash-lite",
   "gemini-2.5-flash",
-  "gemini-2.0-flash",
 ];
 
 async function safeJson(res) {
@@ -523,6 +522,8 @@ export class UnifiedAIEngine {
       };
     }
 
+    let primaryErrMsg = "";
+    let primaryStatus = 429;
     for (let i = 0; i < candidates.length; i++) {
       const cand = candidates[i];
       const t0 = performance.now();
@@ -536,7 +537,10 @@ export class UnifiedAIEngine {
         const parts = data.candidates?.[0]?.content?.parts || [];
         let txt = parts.filter((p) => p.text && !p.thought).map((p) => p.text).join("").trim();
         if (!txt) txt = parts.filter((p) => p.text).map((p) => p.text).join("").trim();
-        if (!txt) continue;
+        if (!txt) {
+          if (i === 0) primaryErrMsg = `Model ${cand} returned an empty response.`;
+          continue;
+        }
         const groundingSources = getGroundingSources(data);
         return {
           text: txt,
@@ -545,12 +549,17 @@ export class UnifiedAIEngine {
           ...(groundingSources.length ? { groundingSources } : {}),
         };
       }
+      const errMsg = data.error?.message || data.error || `HTTP ${res.status}`;
+      if (i === 0) {
+        primaryErrMsg = errMsg;
+        primaryStatus = res.status;
+      }
       if (res.status === 429 || res.status === 503) continue;
-      if (i === 0) throw new Error(data.error?.message || data.error || `HTTP ${res.status}`);
+      if (i === 0) throw new Error(errMsg);
     }
 
-    const err = new Error("All candidate Gemini models are rate-limited or busy.");
-    err.status = 429;
+    const err = new Error(primaryErrMsg || "All candidate Gemini models are rate-limited or busy.");
+    err.status = primaryStatus;
     err.retryAfterSec = 60;
     throw err;
   }

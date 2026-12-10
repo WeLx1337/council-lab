@@ -44,7 +44,7 @@ flowchart LR
 - **Zero-Build Vanilla ES Modules:** Modular client architecture (`app.js`, `aiEngine.js`, `prompts.js`, `render.js`, `shareCard.js`, `templates.js`, `i18n.js`, `state.js`) with incremental DOM updates, accessible focus-trapped modals, and mixed-script `unicode-bidi: plaintext` isolation.
 - **SSRF & Proxy Hardening:** Strict `https://` enforcement, upstream host allowlisting (`ALLOWED_OPENAI_HOSTS`), redirect blocking, private/loopback IPv4 & IPv6 resolution checks (Python backend), and strict Content-Security-Policy (`CSP`) headers.
 - **Provider API Support:** Gemini uses its native API; OpenAI, OpenRouter, and Groq use the guarded OpenAI-compatible proxy; Anthropic uses its Messages API. User keys stay in browser storage and are not written to the app database.
-- **Resilient Structured Output Parser:** Custom JSON repair & candidate extraction state machine (`repairJsonCandidate`) plus multi-model `429`/`503` automatic fallback across `gemini-2.5-flash-lite`, `gemini-2.5-flash`, and `gemini-2.0-flash`.
+- **Resilient Structured Output Parser:** Custom JSON repair & candidate extraction state machine (`repairJsonCandidate`) plus multi-model `429`/`503` automatic fallback across `gemini-2.5-flash-lite` and `gemini-2.5-flash`.
 
 ---
 
