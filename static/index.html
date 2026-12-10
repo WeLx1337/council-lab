@@ -32,13 +32,12 @@
       <div class="topbar-actions">
         <div id="enginePickerWrap" class="engine-picker hidden">
           <select id="engineModeSelect" class="engine-select" aria-label="AI Engine Mode">
-            <option value="batched-api" data-i18n="engBatched">Fast Cloud API (Batched - Saves Quota)</option>
-            <option value="browser-webllm" data-i18n="engWebllm">In-Browser AI (Free &amp; Unlimited)</option>
+            <option value="batched-api" data-i18n="engBatched">Cloud API (your own key required)</option>
+            <option value="browser-webllm" data-i18n="engWebllm">Local WebGPU AI (no API key)</option>
           </select>
           <span id="gpuBadge" class="gpu-badge" title="Hardware detection status">...</span>
         </div>
 
-        <span id="trialHeaderPill" class="trial-pill hidden">🎁 2/2</span>
         <span id="statusBadge" class="status-badge status-idle">Idle</span>
         <button id="btnLangToggle" class="btn btn-ghost btn-pill" type="button">English</button>
         <button id="btnThemeToggle" class="btn btn-ghost btn-pill" type="button">&#9728;&#65039; Light</button>
@@ -72,15 +71,15 @@
       <button id="btnDismissSponsor" class="btn btn-ghost btn-sm" type="button">&times;</button>
     </div>
 
-    <!-- Quick Mode Hero Strip: 1-Click Free Server Sessions -->
+    <!-- Quick Start Hero Strip -->
     <section id="heroStrip" class="hero-strip">
       <div class="hero-copy">
         <span class="sample-badge" data-i18n="heroBadge">⚡ Quick Mode</span>
-        <strong id="heroTitleText" data-i18n="heroTitle">Test any idea or decision with ready templates — 2 free server sessions in 1 click.</strong>
-        <span id="trialHeroStatus" class="muted" data-i18n="heroSub">Zero API keys needed to try. Bring your own key anytime after.</span>
+        <strong id="heroTitleText" data-i18n="heroTitle">Stress-test your ideas and decisions with a multi-perspective AI council.</strong>
+        <span id="heroStatusText" class="muted" data-i18n="heroSub">Cloud runs require your own API key. Preview a sample or use local WebGPU AI.</span>
       </div>
       <div class="hero-actions">
-        <button id="btnQuickStartFree" class="btn btn-primary btn-sm" type="button" data-i18n="quickStartBtn">&#9889; Start Free Session (2 left)</button>
+        <button id="btnQuickStart" class="btn btn-primary btn-sm" type="button" data-i18n="quickStartBtn">&#9889; Start Council Debate</button>
         <button id="btnSampleDemo" class="btn btn-secondary btn-sm" type="button" data-i18n="sampleBtn">&#128065; Watch Sample</button>
         <button id="btnDismissHero" class="btn btn-ghost btn-sm" type="button" aria-label="Dismiss">&times;</button>
       </div>
@@ -107,7 +106,7 @@
     <section id="keyDrawer" class="drawer hidden">
       <div class="drawer-inner">
         <div class="drawer-header">
-          <h3 data-i18n="keyDrawerTitle">Engine &amp; Free API Key Settings (Optional)</h3>
+          <h3 data-i18n="keyDrawerTitle">AI Engine &amp; API Keys</h3>
           <button id="btnCloseKeyDrawer" class="btn btn-ghost btn-sm" type="button" data-i18n="closeBtn">Close</button>
         </div>
 
@@ -116,21 +115,25 @@
             <label for="webllmModelSelect" data-i18n="lblWebllmModel">Local In-Browser Model (WebGPU)</label>
             <select id="webllmModelSelect"></select>
             <small id="webllmRecommendation" class="muted" data-i18n="webllmRecommendation">Recommended for this device</small>
+            <div id="webllmPerformanceWarning" class="api-notice webllm-performance-warning hidden" role="note" data-i18n="webllmPerformanceWarning">Local models use your GPU and can feel slow or cause lag on low-end hardware. Switch to a smaller model or use a cloud API for faster responses.</div>
           </div>
 
           <div class="field">
             <label class="checkbox-row" for="webSearchToggle">
               <input id="webSearchToggle" type="checkbox" />
-              <span data-i18n="webSearchLabel">Allow Gemini to search the web when useful</span>
+            <span data-i18n="webSearchLabel">Enable provider web search when useful</span>
             </label>
-            <small class="muted" data-i18n="webSearchDisclosure">Optional; Gemini decides when to search. Google Search grounding may incur API charges per request. Available with Gemini cloud mode only.</small>
+            <small class="muted" data-i18n="webSearchDisclosure">Optional provider web search may incur extra charges. Availability depends on provider and model.</small>
           </div>
 
           <div class="field">
             <label for="cloudProviderSelect" data-i18n="lblCloudProv">Cloud Provider (Batched Mode)</label>
             <select id="cloudProviderSelect">
               <option value="gemini" data-i18n="optProvGemini">Google Gemini</option>
-              <option value="groq" data-i18n="optProvGroq">Groq / OpenAI-Compatible</option>
+              <option value="openai" data-i18n="optProvOpenAI">OpenAI</option>
+              <option value="openrouter" data-i18n="optProvOpenRouter">OpenRouter</option>
+              <option value="anthropic" data-i18n="optProvAnthropic">Anthropic Claude</option>
+              <option value="groq" data-i18n="optProvGroq">Groq</option>
             </select>
           </div>
 
@@ -143,18 +146,49 @@
           </div>
 
           <div class="field hidden" id="batchedGeminiWrap">
-            <label for="batchedGeminiModelSelect" data-i18n="lblBatchedModel">Batched Gemini Model</label>
-            <select id="batchedGeminiModelSelect"></select>
+            <label for="geminiModelInput" data-i18n="lblGeminiModel">Gemini Model ID</label>
+            <input id="geminiModelInput" type="text" value="gemini-2.5-flash-lite" autocomplete="off" spellcheck="false" />
           </div>
 
           <div class="field hidden" id="groqKeyWrap">
-            <label for="groqKeyInput" data-i18n="groqKeyLabel">Groq / OpenAI-Compatible API Key</label>
+            <label for="groqKeyInput" data-i18n="groqKeyLabel">Groq API Key</label>
             <input id="groqKeyInput" type="password" placeholder="gsk_..." autocomplete="off" />
+          </div>
+
+          <div class="field hidden" id="openaiKeyWrap">
+            <label for="openaiKeyInput" data-i18n="openaiKeyLabel">OpenAI API Key</label>
+            <input id="openaiKeyInput" type="password" placeholder="sk-..." autocomplete="off" />
+          </div>
+
+          <div class="field hidden" id="openaiModelWrap">
+            <label for="openaiModelInput" data-i18n="openaiModelLabel">OpenAI Model</label>
+            <input id="openaiModelInput" type="text" value="gpt-4.1-mini" autocomplete="off" />
+          </div>
+
+          <div class="field hidden" id="openrouterKeyWrap">
+            <label for="openrouterKeyInput" data-i18n="openrouterKeyLabel">OpenRouter API Key</label>
+            <input id="openrouterKeyInput" type="password" placeholder="sk-or-..." autocomplete="off" />
+          </div>
+
+          <div class="field hidden" id="openrouterModelWrap">
+            <label for="openrouterModelInput" data-i18n="openrouterModelLabel">OpenRouter Model ID</label>
+            <input id="openrouterModelInput" type="text" value="openai/gpt-4.1-mini" autocomplete="off" />
+          </div>
+
+          <div class="field hidden" id="anthropicKeyWrap">
+            <label for="anthropicKeyInput" data-i18n="anthropicKeyLabel">Anthropic API Key</label>
+            <input id="anthropicKeyInput" type="password" placeholder="sk-ant-..." autocomplete="off" />
+          </div>
+
+          <div class="field hidden" id="anthropicModelWrap">
+            <label for="anthropicModelInput" data-i18n="anthropicModelLabel">Claude Model</label>
+            <input id="anthropicModelInput" type="text" value="claude-haiku-5-5" autocomplete="off" />
           </div>
 
           <div class="field hidden" id="groqModelWrap">
             <label for="groqModelSelect" data-i18n="groqModelLabel">Groq / Compatible Model</label>
             <select id="groqModelSelect"></select>
+            <small id="groqWebSearchHint" class="muted hidden" data-i18n="groqWebSearchModelHint">Groq web search requires an OpenAI GPT-OSS 20B or 120B model.</small>
           </div>
 
           <div class="field hidden" id="groqUrlWrap">
@@ -171,11 +205,18 @@
         </div>
 
         <div class="key-help muted mt-xs">
-          <span data-i18n="keyPrivacyNote">Stored only in your browser (localStorage), never sent to a database. Get free keys from</span>
+          <span data-i18n="keyPrivacyNote">Your key is stored in this browser and is not saved to our database. Cloud requests send it through the app to your selected provider.</span>
           <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio</a>
           &middot;
-          <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">Groq Console</a>.
+          <a href="https://console.groq.com/keys" target="_blank" rel="noopener noreferrer">Groq</a>
+          &middot;
+          <a href="https://platform.openai.com/api-keys" target="_blank" rel="noopener noreferrer">OpenAI</a>
+          &middot;
+          <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">OpenRouter</a>
+          &middot;
+          <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener noreferrer">Anthropic</a>.
         </div>
+        <p class="api-notice api-cost-warning" data-i18n="apiCostWarning">Cloud providers may charge for API usage. Check your provider's pricing and usage limits; even connection tests and web search may count as API requests.</p>
       </div>
     </section>
 

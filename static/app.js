@@ -1,5 +1,11 @@
 import {
+  ANTHROPIC_DEFAULT_MODEL,
+  GROQ_DEFAULT_URL,
   GROQ_MODELS,
+  OPENAI_DEFAULT_MODEL,
+  OPENAI_DEFAULT_URL,
+  OPENROUTER_DEFAULT_MODEL,
+  OPENROUTER_DEFAULT_URL,
   UnifiedAIEngine,
   WEBLLM_MODELS,
   detectWebGPUSupport,
@@ -40,7 +46,10 @@ import {
   ENABLE_WEBGPU,
   LS_CLOUD_PROV,
   LS_ENGINE_MODE,
+  LS_ANTHROPIC_KEY,
   LS_GROQ_KEY,
+  LS_OPENAI_KEY,
+  LS_OPENROUTER_KEY,
   LS_HERO_DISMISSED,
   LS_KEY,
   LS_LANG,
@@ -49,7 +58,6 @@ import {
   LS_SIMPLE_MODE,
   LS_TEMPLATE,
   LS_THEME,
-  LS_TRIAL_TOKEN,
   LS_WEB_SEARCH,
   LS_WEBLLM_MANUAL,
   LS_WEBLLM_MODEL,
@@ -279,16 +287,61 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
 
   function getEngineApiConfig() {
     const cloudProvider = $("cloudProviderSelect")?.value || state.cloudProvider || "gemini";
-    return {
-      geminiKey: state.apiKey.trim(),
-      groqKey: state.groqKey.trim(),
-      trialToken: (state.trial?.token || "").trim(),
-      cloudProvider,
-      groqModel: $("groqModelSelect")?.value || GROQ_MODELS[0].id,
-      groqEndpoint: $("groqEndpointInput")?.value.trim(),
-      batchedGeminiModel: $("batchedGeminiModelSelect")?.value || "gemini-2.5-flash-lite",
-      webSearchEnabled: state.webSearchEnabled && state.engineMode !== "browser-webllm" && cloudProvider === "gemini",
+    const providerConfig = {
+      gemini: {
+        apiKey: state.apiKey.trim(),
+        model: $("geminiModelInput")?.value.trim() || "gemini-2.5-flash-lite",
+        endpointUrl: "",
+      },
+      groq: {
+        apiKey: state.groqKey.trim(),
+        model: $("groqModelSelect")?.value || GROQ_MODELS[0].id,
+        endpointUrl: $("groqEndpointInput")?.value.trim() || GROQ_DEFAULT_URL,
+      },
+      openai: {
+        apiKey: state.openaiKey.trim(),
+        model: $("openaiModelInput")?.value.trim() || OPENAI_DEFAULT_MODEL,
+        endpointUrl: OPENAI_DEFAULT_URL,
+      },
+      openrouter: {
+        apiKey: state.openrouterKey.trim(),
+        model: $("openrouterModelInput")?.value.trim() || OPENROUTER_DEFAULT_MODEL,
+        endpointUrl: OPENROUTER_DEFAULT_URL,
+      },
+      anthropic: {
+        apiKey: state.anthropicKey.trim(),
+        model: $("anthropicModelInput")?.value.trim() || ANTHROPIC_DEFAULT_MODEL,
+        endpointUrl: "",
+      },
+    }[cloudProvider] || {
+      apiKey: state.apiKey.trim(),
+      model: $("geminiModelInput")?.value.trim() || "gemini-2.5-flash-lite",
+      endpointUrl: "",
     };
+    return {
+      cloudProvider,
+      ...providerConfig,
+      webSearchEnabled: state.webSearchEnabled && state.engineMode !== "browser-webllm",
+    };
+  }
+
+  function syncApiKeysFromInputs() {
+    const keys = {
+      gemini: [$("apiKeyInput").value.trim(), LS_KEY],
+      groq: [$("groqKeyInput").value.trim(), LS_GROQ_KEY],
+      openai: [$("openaiKeyInput").value.trim(), LS_OPENAI_KEY],
+      openrouter: [$("openrouterKeyInput").value.trim(), LS_OPENROUTER_KEY],
+      anthropic: [$("anthropicKeyInput").value.trim(), LS_ANTHROPIC_KEY],
+    };
+    state.apiKey = keys.gemini[0];
+    state.groqKey = keys.groq[0];
+    state.openaiKey = keys.openai[0];
+    state.openrouterKey = keys.openrouter[0];
+    state.anthropicKey = keys.anthropic[0];
+    Object.values(keys).forEach(([value, storageKey]) => {
+      if (value) safeStorageSet(storageKey, value);
+      else safeStorageRemove(storageKey);
+    });
   }
 
   function updateRecommendedWebLLMModel() {
@@ -299,101 +352,35 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     $("webllmRecommendation").textContent = `${t("webllmRecommendation")}: ${model?.label || modelId}`;
   }
 
-  function getRunAuthHeaders(extra = {}) {
-    const headers = { ...extra };
-    if (state.trial?.token) headers["X-Trial-Token"] = state.trial.token;
-    return headers;
-  }
-
-  function updateTrialUI() {
-    const tr = state.trial || {};
+  function updateEngineUI() {
     const cfg = getEngineApiConfig();
-    const hasOwnKey = cfg.cloudProvider === "groq" ? Boolean(cfg.groqKey) : Boolean(cfg.geminiKey);
-    const pill = $("trialHeaderPill");
-    const heroBtn = $("btnQuickStartFree");
-    const startBtn = $("btnStart");
-    const heroTitle = $("heroTitleText");
-    const heroStatus = $("trialHeroStatus");
-    const rem = tr.sessionsRemaining ?? 0;
-    const total = tr.sessionsTotal ?? 2;
-    const isAr = state.lang === "ar";
+    const hasOwnKey = Boolean(cfg.apiKey);
     const isLocalWebllm = ENABLE_WEBGPU && state.engineMode === "browser-webllm";
-
-    if (hasOwnKey || isLocalWebllm) {
-      if (pill) {
-        pill.className = "trial-pill";
-        pill.textContent = isLocalWebllm
-          ? isAr
-            ? "🧠 ذكاء محلي"
-            : "🧠 Local AI"
-          : isAr
-          ? "🔑 مفتاحك مفعل"
-          : "🔑 BYOK Active";
-      }
-      if (heroTitle) heroTitle.textContent = tr.enabled ? t("heroTitle") : t("heroTitleByok");
-      if (heroBtn) {
-        heroBtn.classList.remove("hidden");
-        heroBtn.textContent = t("startBtn");
-      }
-      if (startBtn) startBtn.textContent = t("startBtn");
-      if (heroStatus) heroStatus.textContent = tr.enabled ? t("heroSub") : t("heroSubByok");
-      updateKeyStatusUI();
-      return;
-    }
-
-    if (!tr.enabled) {
-      if (pill) pill.classList.add("hidden");
-      if (heroBtn) heroBtn.classList.add("hidden");
-      if (heroTitle) heroTitle.textContent = t("heroTitleByok");
-      if (heroStatus) heroStatus.textContent = t("heroSubByok");
-      if (startBtn) startBtn.textContent = t("startBtn");
-      updateKeyStatusUI();
-      return;
-    }
-    if (heroTitle) heroTitle.textContent = t("heroTitle");
-
-    const freeCtaText =
-      rem > 0
-        ? isAr
-          ? `⚡ ابدأ جلسة مجانية (${rem}/${total})`
-          : `⚡ Start Free Session (${rem}/${total})`
-        : isAr
-        ? "🔑 أضف مفتاحك أو استخدم الذكاء المحلي"
-        : "🔑 Add your key or use In-Browser AI";
-
-    if (pill) {
-      pill.classList.remove("hidden");
-      pill.className = `trial-pill ${rem > 0 ? "" : "trial-empty"}`;
-      pill.textContent = isAr ? `🎁 ${rem}/${total} مجانية` : `🎁 ${rem}/${total} Free`;
-    }
-    if (heroBtn) {
-      heroBtn.classList.remove("hidden");
-      heroBtn.textContent = freeCtaText;
-    }
-    if (startBtn) {
-      startBtn.textContent = rem > 0 ? freeCtaText : t("startBtn");
-    }
+    const heroStatus = $("heroStatusText");
     if (heroStatus) {
-      heroStatus.textContent =
-        rem > 0
-          ? isAr
-            ? `متبقي لك ${rem} من ${total} جلسات مجانية على السيرفر بدون مفاتيح API.`
-            : `${rem} of ${total} free server sessions ready — zero API keys needed.`
-          : t("trialUsedUpMsg");
+      heroStatus.textContent = isLocalWebllm || hasOwnKey || state.hasServerKey ? t("heroSubByok") : t("heroSub");
     }
+    $("webllmPerformanceWarning")?.classList.toggle("hidden", !isLocalWebllm);
     updateKeyStatusUI();
   }
 
   function syncDrawerVisibility() {
     const isWebllm = ENABLE_WEBGPU && state.engineMode === "browser-webllm";
     $("webllmModelWrap")?.classList.toggle("hidden", !isWebllm);
-    const isGroq = $("cloudProviderSelect").value === "groq";
-    $("geminiKeyWrap").classList.toggle("hidden", isGroq);
-    $("batchedGeminiWrap").classList.toggle("hidden", isGroq);
+    const provider = $("cloudProviderSelect").value;
+    const isGemini = provider === "gemini";
+    const isGroq = provider === "groq";
+    $("geminiKeyWrap").classList.toggle("hidden", !isGemini);
+    $("batchedGeminiWrap").classList.toggle("hidden", !isGemini);
     $("groqKeyWrap").classList.toggle("hidden", !isGroq);
     $("groqModelWrap").classList.toggle("hidden", !isGroq);
     $("groqUrlWrap").classList.toggle("hidden", !isGroq);
-    $("webSearchToggle").disabled = isWebllm || isGroq;
+    ["openai", "openrouter", "anthropic"].forEach((name) => {
+      $(`${name}KeyWrap`).classList.toggle("hidden", provider !== name);
+      $(`${name}ModelWrap`).classList.toggle("hidden", provider !== name);
+    });
+    $("webSearchToggle").disabled = isWebllm;
+    $("groqWebSearchHint")?.classList.toggle("hidden", !isGroq || !state.webSearchEnabled);
   }
 
   function setWebllmProgress(show, progress = 0, text = "") {
@@ -476,7 +463,7 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     }
 
     updateKeyStatusUI();
-    updateTrialUI();
+    updateEngineUI();
     renderVoiceStrip();
     renderLive({ incremental: false });
     renderVerdict();
@@ -489,10 +476,14 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
   function updateKeyStatusUI() {
     const dot = $("keyDot");
     const hint = $("keyModeHint");
-    if (state.engineMode === "browser-webllm" || state.apiKey || state.groqKey) {
+    if (state.engineMode === "browser-webllm" || getEngineApiConfig().apiKey) {
       dot.className = "dot dot-ok";
-      hint.textContent = state.apiKey ? t("browserKeyHint") : t("serverKeyHint");
-    } else if (state.backendAvailable && state.hasServerKey) {
+      hint.textContent = state.engineMode === "browser-webllm"
+        ? t("localAiHint")
+        : getEngineApiConfig().apiKey
+        ? t("browserKeyHint")
+        : t("serverKeyHint");
+    } else if (state.cloudProvider === "gemini" && state.backendAvailable && state.hasServerKey) {
       dot.className = "dot dot-ok";
       hint.textContent = t("serverKeyHint");
     } else if (!state.backendAvailable) {
@@ -511,9 +502,6 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     $("groqModelSelect").innerHTML = GROQ_MODELS.map(
       (m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`
     ).join("");
-    $("batchedGeminiModelSelect").innerHTML = state.models
-      .map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`)
-      .join("");
   }
 
   function getMaxTurns() {
@@ -668,7 +656,7 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
           let left = err.retryAfterSec || (err.status === 503 ? 10 : 60);
           if (left > 120) {
             const mins = Math.ceil(left / 60);
-            throw new Error(`All cloud models hit a longer quota limit (retry in ~${mins} min). Switch to In-Browser AI or add another API key.`);
+            throw new Error(t("providerBusyLong").replace("{mins}", String(mins)));
           }
           const reason = err.status === 503 ? "503 Busy" : "429 Rate Limit";
           while (left > 0 && !state.stopRequested) {
@@ -732,10 +720,10 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
       statusEl.textContent = t("archEmptyGoal");
       return;
     }
-    if (!(await ensureServerTrialSession(false))) {
+    if (!hasCloudCredentialsReady()) {
       closeModal($("aiArchitectModal"));
       $("keyDrawer").classList.remove("hidden");
-      showError(state.trial?.enabled ? t("trialUsedUpMsg") : state.backendAvailable ? t("needKeyHint") : t("staticKeyHint"));
+      showError(state.backendAvailable ? t("needKeyHint") : t("staticKeyHint"));
       return;
     }
 
@@ -1196,7 +1184,7 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
       refreshRuns();
     };
 
-    const canUseCloudRuns = state.backendAvailable && (state.serverRunsEnabled || Boolean(state.trial?.token));
+    const canUseCloudRuns = state.backendAvailable && state.serverRunsEnabled;
     if (!canUseCloudRuns) {
       saveToLocal();
       return;
@@ -1205,7 +1193,7 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
       const resp = await fetch("/api/runs", {
         method: "POST",
         credentials: "same-origin",
-        headers: getRunAuthHeaders({ "Content-Type": "application/json" }),
+        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
       if (!resp.ok) {
@@ -1226,14 +1214,14 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
 
   async function refreshRuns() {
     let runs = [];
-    const canUseCloudRuns = state.backendAvailable && (state.serverRunsEnabled || Boolean(state.trial?.token));
+    const canUseCloudRuns = state.backendAvailable && state.serverRunsEnabled;
     if (!canUseCloudRuns) {
       runs = getLocalRuns().map((r) => ({ id: r.id, title: r.title, turnCount: (r.messages || []).length }));
     } else {
       try {
         const resp = await fetch("/api/runs", {
           credentials: "same-origin",
-          headers: getRunAuthHeaders(),
+          headers: {},
         });
         if (!resp.ok) {
           runs = getLocalRuns().map((r) => ({ id: r.id, title: r.title, turnCount: (r.messages || []).length }));
@@ -1268,52 +1256,8 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
   function hasCloudCredentialsReady() {
     if (ENABLE_WEBGPU && state.engineMode === "browser-webllm") return true;
     const cfg = getEngineApiConfig();
-    if (cfg.cloudProvider === "groq") {
-      return Boolean(cfg.groqKey);
-    }
-    if (cfg.geminiKey) return true;
-    if (state.backendAvailable && state.trial?.enabled && ((state.trial.sessionsRemaining ?? 0) > 0 || (state.trial.activeCallsRemaining ?? 0) > 0)) {
-      return true;
-    }
-    return Boolean(state.backendAvailable && state.hasServerKey);
-  }
-
-  async function ensureServerTrialSession(isNewSession = true) {
-    if (ENABLE_WEBGPU && state.engineMode === "browser-webllm") return true;
-    const cfg = getEngineApiConfig();
-    const hasOwnKey = cfg.cloudProvider === "groq" ? Boolean(cfg.groqKey) : Boolean(cfg.geminiKey);
-    if (hasOwnKey) return true;
-    if (!state.backendAvailable) return false;
-    if (!state.trial?.enabled) return Boolean(state.hasServerKey);
-
-    if (!isNewSession && (state.trial.activeCallsRemaining ?? 0) > 0 && state.trial.token) {
-      return true;
-    }
-    if ((state.trial.sessionsRemaining ?? 0) <= 0 && (state.trial.activeCallsRemaining ?? 0) <= 0) {
-      return false;
-    }
-
-    try {
-      const res = await fetch("/api/trial/start-session", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ trialToken: state.trial.token || "" }),
-      }).then((r) => r.json());
-
-      if (res?.ok && res.trial) {
-        state.trial = { ...state.trial, ...res.trial, token: res.trial.trialToken || state.trial.token };
-        if (state.trial.token) safeStorageSet(LS_TRIAL_TOKEN, state.trial.token);
-        updateTrialUI();
-        return true;
-      }
-      if (res?.trial) {
-        state.trial = { ...state.trial, ...res.trial };
-        updateTrialUI();
-      }
-      return false;
-    } catch {
-      return false;
-    }
+    if (cfg.apiKey) return true;
+    return Boolean(cfg.cloudProvider === "gemini" && state.backendAvailable && state.hasServerKey);
   }
 
   async function runLoop(reset = false) {
@@ -1321,9 +1265,9 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     showError(null);
     state.isSharedBrief = false;
     state.isSampleDemo = false;
-    if (!hasCloudCredentialsReady() || !(await ensureServerTrialSession(reset))) {
+    if (!hasCloudCredentialsReady()) {
       $("keyDrawer").classList.remove("hidden");
-      showError(state.trial?.enabled ? t("trialUsedUpMsg") : state.backendAvailable ? t("needKeyHint") : t("staticKeyHint"));
+      showError(state.backendAvailable ? t("needKeyHint") : t("staticKeyHint"));
       return;
     }
     if (reset) {
@@ -1388,6 +1332,9 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     applyTheme(state.theme);
     $("apiKeyInput").value = state.apiKey;
     $("groqKeyInput").value = state.groqKey;
+    $("openaiKeyInput").value = state.openaiKey;
+    $("openrouterKeyInput").value = state.openrouterKey;
+    $("anthropicKeyInput").value = state.anthropicKey;
     $("cloudProviderSelect").value = state.cloudProvider;
 
     try {
@@ -1399,22 +1346,10 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
         state.backendAvailable = true;
         state.hasServerKey = Boolean(cfg.hasServerKey);
         state.serverRunsEnabled = Boolean(cfg.serverRunsEnabled);
-        state.trial.enabled = Boolean(cfg.guestTrialEnabled);
-        state.trial.sessionsTotal = cfg.guestTrialSessions || 2;
         if (cfg.sponsorText) {
           $("sponsorLink").textContent = cfg.sponsorText;
           $("sponsorLink").href = cfg.sponsorUrl || "#";
           $("sponsorBanner").classList.remove("hidden");
-        }
-        const mRes = await fetch("/api/models").then((r) => r.json()).catch(() => null);
-        if (mRes?.models?.length) state.models = mRes.models;
-        if (state.trial.enabled) {
-          const trRes = await fetch(`/api/trial/status?trialToken=${encodeURIComponent(state.trial.token || "")}`)
-            .then((r) => r.json())
-            .catch(() => null);
-          if (trRes) {
-            state.trial = { ...state.trial, ...trRes, token: trRes.trialToken || state.trial.token };
-          }
         }
       } else {
         state.backendAvailable = false;
@@ -1423,10 +1358,6 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
       state.backendAvailable = false;
     }
     engine.setBackendAvailable(state.backendAvailable);
-    engine.onTrialUpdate = (trialInfo) => {
-      state.trial = { ...state.trial, ...trialInfo, token: trialInfo.trialToken || state.trial.token };
-      updateTrialUI();
-    };
 
     if (ENABLE_WEBGPU) {
       const gpu = await detectWebGPUSupport();
@@ -1456,7 +1387,7 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     loadTemplate(state.templateId, { overwritePrompt: true });
     applyLanguage(state.lang, { resetTemplateTexts: false });
     updateRecommendedWebLLMModel();
-    updateTrialUI();
+    updateEngineUI();
     updateCharCount();
 
     // Events
@@ -1465,7 +1396,7 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
       safeStorageSet(LS_ENGINE_MODE, state.engineMode);
       state.batchQueue = [];
       syncDrawerVisibility();
-      updateTrialUI();
+      updateEngineUI();
     });
 
     $("webllmModelSelect").addEventListener("change", () => {
@@ -1477,13 +1408,14 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     $("webSearchToggle").addEventListener("change", () => {
       state.webSearchEnabled = $("webSearchToggle").checked;
       safeStorageSet(LS_WEB_SEARCH, String(state.webSearchEnabled));
+      syncDrawerVisibility();
     });
 
     $("cloudProviderSelect").addEventListener("change", () => {
       state.cloudProvider = $("cloudProviderSelect").value;
       safeStorageSet(LS_CLOUD_PROV, state.cloudProvider);
       syncDrawerVisibility();
-      updateTrialUI();
+      updateEngineUI();
     });
 
     $("btnLangToggle").addEventListener("click", () => {
@@ -1503,42 +1435,31 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     $("btnCloseKeyDrawer").addEventListener("click", () => $("keyDrawer").classList.add("hidden"));
 
     $("btnSaveKey").addEventListener("click", () => {
-      state.apiKey = $("apiKeyInput").value.trim();
-      state.groqKey = $("groqKeyInput").value.trim();
-      if (state.apiKey) safeStorageSet(LS_KEY, state.apiKey);
-      else safeStorageRemove(LS_KEY);
-      if (state.groqKey) safeStorageSet(LS_GROQ_KEY, state.groqKey);
-      else safeStorageRemove(LS_GROQ_KEY);
-      updateTrialUI();
+      syncApiKeysFromInputs();
+      updateEngineUI();
       $("keyTestResult").textContent = "Saved locally.";
     });
 
     $("btnClearKey").addEventListener("click", () => {
-      $("apiKeyInput").value = "";
-      $("groqKeyInput").value = "";
-      state.apiKey = "";
-      state.groqKey = "";
-      safeStorageRemove(LS_KEY);
-      safeStorageRemove(LS_GROQ_KEY);
-      updateTrialUI();
+      ["apiKeyInput", "groqKeyInput", "openaiKeyInput", "openrouterKeyInput", "anthropicKeyInput"]
+        .forEach((id) => { $(id).value = ""; });
+      syncApiKeysFromInputs();
+      updateEngineUI();
       $("keyTestResult").textContent = "Cleared.";
     });
 
     $("btnTestKey").addEventListener("click", async () => {
-      state.apiKey = $("apiKeyInput").value.trim();
-      state.groqKey = $("groqKeyInput").value.trim();
-      if (state.apiKey) safeStorageSet(LS_KEY, state.apiKey);
-      if (state.groqKey) safeStorageSet(LS_GROQ_KEY, state.groqKey);
+      syncApiKeysFromInputs();
       updateKeyStatusUI();
       const out = $("keyTestResult");
       out.textContent = "Testing...";
       try {
-        const isGroq = $("cloudProviderSelect").value === "groq";
+        const cfg = getEngineApiConfig();
         const res = await engine.testConnection({
-          provider: isGroq ? "groq" : "gemini",
-          apiKey: isGroq ? state.groqKey : state.apiKey,
-          endpointUrl: $("groqEndpointInput").value.trim(),
-          model: isGroq ? $("groqModelSelect").value : $("batchedGeminiModelSelect").value || "gemini-2.5-flash-lite",
+          provider: cfg.cloudProvider === "gemini" || cfg.cloudProvider === "anthropic" ? cfg.cloudProvider : "compatible",
+          apiKey: cfg.apiKey,
+          endpointUrl: cfg.endpointUrl,
+          model: cfg.model,
         });
         out.textContent = `OK (${res.model} · ${res.latencyMs}ms)`;
       } catch (err) {
@@ -1621,9 +1542,9 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     $("btnStep").addEventListener("click", async () => {
       if (state.loopActive) return;
       showError(null);
-      if (!(await ensureServerTrialSession(state.messages.length === 0))) {
+      if (!hasCloudCredentialsReady()) {
         $("keyDrawer").classList.remove("hidden");
-        showError(state.trial?.enabled ? t("trialUsedUpMsg") : state.backendAvailable ? t("needKeyHint") : t("staticKeyHint"));
+        showError(state.backendAvailable ? t("needKeyHint") : t("staticKeyHint"));
         return;
       }
       state.loopActive = true;
@@ -1789,13 +1710,13 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
       const did = e.target.closest("[data-del]")?.getAttribute("data-del");
       if (lid) {
         let data = null;
-        const canUseCloudRuns = state.backendAvailable && (state.serverRunsEnabled || Boolean(state.trial?.token));
+        const canUseCloudRuns = state.backendAvailable && state.serverRunsEnabled;
         if (!canUseCloudRuns) {
           data = getLocalRuns().find((r) => r.id === lid);
         } else {
           const resp = await fetch(`/api/runs/${encodeURIComponent(lid)}`, {
             credentials: "same-origin",
-            headers: getRunAuthHeaders(),
+            headers: {},
           });
           data = !resp.ok ? getLocalRuns().find((r) => r.id === lid) : await resp.json();
         }
@@ -1833,14 +1754,14 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
         }
       }
       if (did) {
-        const canUseCloudRuns = state.backendAvailable && (state.serverRunsEnabled || Boolean(state.trial?.token));
+        const canUseCloudRuns = state.backendAvailable && state.serverRunsEnabled;
         if (!canUseCloudRuns) {
           saveLocalRuns(getLocalRuns().filter((r) => r.id !== did));
         } else {
           const resp = await fetch(`/api/runs/${encodeURIComponent(did)}`, {
             method: "DELETE",
             credentials: "same-origin",
-            headers: getRunAuthHeaders(),
+            headers: {},
           });
           if (!resp.ok) {
             saveLocalRuns(getLocalRuns().filter((r) => r.id !== did));
@@ -1913,8 +1834,8 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     const renderLegalBody = () => {
       $("legalBody").innerHTML =
         state.lang === "ar"
-          ? `<h4>١. الخصوصية وبياناتك</h4><p>مفاتيح الـ API اختيارية وتنحفظ داخل متصفحك بس (localStorage)، وما نخزّنها أو نبيعها بأي قاعدة بيانات.</p><h4>٢. مزودو الذكاء الاصطناعي</h4><p>لو شغّلت الوضع السحابي ينرسل النص لـ Google Gemini أو Groq عشان يجاوب. أما الذكاء المحلي (WebLLM) فيشتغل بالكامل على جهازك بدون ما يطلع برا.</p><h4>٣. تنبيه مهم</h4><p>كل النقاشات والملخصات هنا للعصف الذهني وتبادل الأفكار فقط، وما تعتبر استشارة مالية أو قانونية أو طبية.</p>`
-          : `<h4>1. Privacy &amp; Local Storage</h4><p>Your optional API keys and public-mode saved sessions stay strictly inside your browser (localStorage) and are never stored in a shared database.</p><h4>2. Third-Party AI Providers</h4><p>Cloud modes forward prompts to your selected AI provider (Google Gemini or Groq). In-Browser AI (WebLLM) runs entirely on your local device via WebGPU.</p><h4>3. AI Disclaimer &amp; Terms</h4><p>All council debates, verdicts, and recommendations are AI-generated for brainstorming and exploratory purposes only and do not constitute legal, financial, career, or medical advice. You are responsible for reviewing outputs before acting.</p>`;
+          ? `<h4>١. الخصوصية وبياناتك</h4><p>تُحفظ مفاتيح API في متصفحك ولا تُخزّن في قاعدة بيانات التطبيق. تُرسل مع طلبات السحابة إلى مزود الذكاء، مباشرة أو عبر خادم التطبيق.</p><h4>٢. مزودو الذكاء الاصطناعي</h4><p>الوضع السحابي يرسل طلباتك إلى Gemini أو OpenAI أو OpenRouter أو Groq أو Anthropic. وقد يفرض المزود رسومًا على الاستخدام. أما WebLLM فيعمل على جهازك عبر WebGPU.</p><h4>٣. تنبيه مهم</h4><p>كل النقاشات والملخصات هنا للعصف الذهني وتبادل الأفكار فقط، وما تعتبر استشارة مالية أو قانونية أو طبية.</p>`
+          : `<h4>1. Privacy &amp; API Keys</h4><p>API keys are stored in your browser and are not saved to the app database. Cloud requests send the key to your selected provider directly or through the app server.</p><h4>2. Third-Party AI Providers</h4><p>Cloud requests are sent to Gemini, OpenAI, OpenRouter, Groq, or Anthropic; provider usage charges may apply. In-Browser AI (WebLLM) runs locally via WebGPU.</p><h4>3. AI Disclaimer &amp; Terms</h4><p>All council debates, verdicts, and recommendations are AI-generated for brainstorming and exploratory purposes only and do not constitute legal, financial, career, or medical advice. You are responsible for reviewing outputs before acting.</p>`;
     };
 
     $("btnLegalModal").addEventListener("click", () => {
@@ -1938,15 +1859,8 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     });
     $("maxTurnsInput")?.addEventListener("input", updateAdvancedSummaryBadge);
     $("btnSampleDemo")?.addEventListener("click", runInstantSampleDemo);
-    $("btnQuickStartFree")?.addEventListener("click", async () => {
+    $("btnQuickStart")?.addEventListener("click", async () => {
       if (state.loopActive) return;
-      const cfg = getEngineApiConfig();
-      const hasOwn = cfg.cloudProvider === "groq" ? Boolean(cfg.groqKey) : Boolean(cfg.geminiKey);
-      if (!hasOwn && state.trial?.enabled && (state.trial.sessionsRemaining ?? 0) <= 0 && (state.trial.activeCallsRemaining ?? 0) <= 0) {
-        $("keyDrawer").classList.remove("hidden");
-        showError(t("trialUsedUpMsg"));
-        return;
-      }
       if (!$("triggerInput").value.trim()) {
         const activeTpl = templateById(state.templateId);
         $("triggerInput").value = activeTpl[state.lang]?.starters?.[0]?.text || "";

@@ -57,6 +57,23 @@ def extract_gemini_grounding_sources(data: dict) -> list[dict[str, str]]:
     return sources
 
 
+def extract_url_citation_sources(items: list | None) -> list[dict[str, str]]:
+    sources = []
+    seen_urls = set()
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        citation = item.get("url_citation") or item
+        url = str(citation.get("url") or "").strip()
+        title = str(citation.get("title") or "").strip()
+        if url.startswith("https://") and url not in seen_urls:
+            sources.append({"title": title or url, "url": url})
+            seen_urls.add(url)
+        if len(sources) >= 8:
+            break
+    return sources
+
+
 def call_gemini_rest(
     *,
     api_key: str,
@@ -184,16 +201,63 @@ def call_openai_compat_rest(
     temperature: float = 0.9,
     max_tokens: int = 2048,
     json_mode: bool = False,
+    provider: str = "compatible",
+    web_search_enabled: bool = False,
 ) -> dict:
-    safe_url = validate_openai_endpoint(endpoint_url)
-    payload: dict = {
-        "model": model,
-        "messages": messages,
-        "temperature": temperature,
-        "max_tokens": max_tokens,
-    }
-    if json_mode:
-        payload["response_format"] = {"type": "json_object"}
+    provider = provider.strip().lower()
+    if web_search_enabled and provider == "groq" and model not in {
+        "openai/gpt-oss-20b",
+        "openai/gpt-oss-120b",
+        "openai/gpt-oss-safeguard-20b",
+    }:
+        raise UpstreamAPIError(
+            "Groq web search requires openai/gpt-oss-20b, openai/gpt-oss-120b, "
+            "or openai/gpt-oss-safeguard-20b.",
+            status_code=400,
+        )
+
+    use_openai_responses = web_search_enabled and provider == "openai"
+    if use_openai_responses:
+        safe_url = "https://api.openai.com/v1/responses"
+        payload: dict = {
+            "model": model,
+            "input": [
+                {
+                    "role": "developer" if message.get("role") == "system" else message.get("role"),
+                    "content": message.get("content", ""),
+                }
+                for message in messages
+            ],
+            "tools": [{"type": "web_search", "search_context_size": "low"}],
+            "temperature": temperature,
+            "max_output_tokens": max_tokens,
+        }
+        if json_mode:
+            payload["text"] = {"format": {"type": "json_object"}}
+    else:
+        safe_url = validate_openai_endpoint(endpoint_url)
+        payload = {
+            "model": model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+        }
+        if web_search_enabled and provider == "openrouter":
+            payload["tools"] = [{
+                "type": "openrouter:web_search",
+                "parameters": {
+                    "max_uses": 2,
+                    "max_total_results": 6,
+                    "search_context_size": "low",
+                },
+            }]
+        if web_search_enabled and provider == "groq":
+            payload["tools"] = [{"type": "browser_search"}]
+            payload["tool_choice"] = "required"
+            payload["max_completion_tokens"] = max_tokens
+            payload.pop("max_tokens")
+        if json_mode and not (web_search_enabled and provider == "groq"):
+            payload["response_format"] = {"type": "json_object"}
 
     req = urllib.request.Request(
         safe_url,
@@ -210,14 +274,39 @@ def call_openai_compat_rest(
     try:
         with opener.open(req, timeout=40) as resp:
             data = json.loads(resp.read().decode("utf-8"))
-            text = ((data.get("choices") or [{}])[0].get("message") or {}).get("content", "").strip()
+            if use_openai_responses:
+                output_items = data.get("output") or []
+                content = [
+                    part
+                    for item in output_items
+                    if item.get("type") == "message"
+                    for part in item.get("content") or []
+                ]
+                text = "".join(
+                    part.get("text", "")
+                    for part in content
+                    if part.get("type") == "output_text"
+                ).strip()
+                citations = [
+                    annotation
+                    for part in content
+                    for annotation in part.get("annotations") or []
+                ]
+            else:
+                message = ((data.get("choices") or [{}])[0].get("message") or {})
+                text = (message.get("content") or "").strip()
+                citations = message.get("annotations") or message.get("citations") or data.get("citations")
             if not text:
                 raise UpstreamAPIError("OpenAI-compatible endpoint returned empty text.")
-            return {
+            result = {
                 "text": text,
-                "model": model,
+                "model": data.get("model") or model,
                 "latencyMs": int((time.perf_counter() - t0) * 1000),
             }
+            sources = extract_url_citation_sources(citations)
+            if sources:
+                result["groundingSources"] = sources
+            return result
     except UpstreamAPIError:
         raise
     except urllib.error.HTTPError as exc:
@@ -227,3 +316,87 @@ def call_openai_compat_rest(
         raise UpstreamAPIError(f"HTTP {exc.code}: {err_body}", status_code=502) from exc
     except (urllib.error.URLError, TimeoutError) as exc:
         raise UpstreamAPIError(f"Network/timeout error: {exc}", status_code=502) from exc
+
+
+def call_anthropic_rest(
+    *,
+    api_key: str,
+    model: str,
+    messages: list[dict],
+    system_instruction: str | None = None,
+    temperature: float = 0.7,
+    max_tokens: int = 2048,
+    web_search_enabled: bool = False,
+) -> dict:
+    payload: dict = {
+        "model": model,
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max(1, int(max_tokens)),
+    }
+    if system_instruction:
+        payload["system"] = system_instruction
+        search_instruction = "Use web search when current or changing facts are relevant"
+        if web_search_enabled and search_instruction not in system_instruction:
+            payload["system"] += (
+                "\n\nUse web search when current or changing facts are relevant, "
+                "and cite sources in the answer."
+            )
+    if web_search_enabled:
+        payload["tools"] = [{
+            "type": "web_search_20250305",
+            "name": "web_search",
+            "max_uses": 2,
+        }]
+
+    req = urllib.request.Request(
+        "https://api.anthropic.com/v1/messages",
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "x-api-key": api_key,
+            "anthropic-version": "2023-06-01",
+            "User-Agent": "CouncilLab/2.2",
+        },
+    )
+    opener = urllib.request.build_opener(NoRedirectHandler)
+    t0 = time.perf_counter()
+    try:
+        with opener.open(req, timeout=40) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            blocks = data.get("content") or []
+            text = "".join(
+                block.get("text", "")
+                for block in blocks
+                if isinstance(block, dict) and block.get("type") == "text"
+            ).strip()
+            if not text:
+                raise UpstreamAPIError("Anthropic returned empty text.")
+            result = {
+                "text": text,
+                "model": data.get("model") or model,
+                "latencyMs": int((time.perf_counter() - t0) * 1000),
+            }
+            sources = extract_url_citation_sources([
+                citation
+                for block in blocks
+                if isinstance(block, dict)
+                for citation in block.get("citations") or []
+            ])
+            if sources:
+                result["groundingSources"] = sources
+            return result
+    except UpstreamAPIError:
+        raise
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace")
+        try:
+            error = json.loads(err_body).get("error", {}).get("message")
+        except (json.JSONDecodeError, AttributeError):
+            error = ""
+        status = exc.code if exc.code in (400, 401, 403, 429) else 502
+        retry_after = 30 if exc.code == 429 else None
+        raise UpstreamAPIError(error or f"Anthropic HTTP {exc.code}: {err_body[:220]}", status_code=status, retry_after_sec=retry_after) from exc
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise UpstreamAPIError(f"Anthropic network/timeout error: {exc}", status_code=502) from exc
