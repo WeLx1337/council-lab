@@ -383,7 +383,7 @@ export class UnifiedAIEngine {
         apiKey,
         model: model || ANTHROPIC_DEFAULT_MODEL,
         messages: [{ role: "user", content: "Reply OK" }],
-        maxTokens: 16,
+        maxTokens: 256,
       });
     }
     if (provider !== "gemini") {
@@ -392,7 +392,7 @@ export class UnifiedAIEngine {
         endpointUrl,
         model: model || GROQ_MODELS[0].id,
         messages: [{ role: "user", content: "Reply OK" }],
-        maxTokens: 16,
+        maxTokens: 256,
       });
     }
     return this.callGemini({
@@ -673,11 +673,18 @@ export class UnifiedAIEngine {
       const groundingSources = getUrlCitationSources(content.flatMap((part) => part.annotations || []));
       return { text, model: data.model || model, latencyMs: Math.round(performance.now() - t0), groundingSources };
     }
-    const message = data.choices?.[0]?.message || {};
+    const choice = data.choices?.[0] || {};
+    const choiceError = data?.error?.message || choice?.error?.message;
+    if (choiceError) throw new Error(String(choiceError));
+    const message = choice.message || {};
     const text = Array.isArray(message.content)
       ? message.content.map((part) => (typeof part === "string" ? part : part?.text || "")).join("").trim()
       : String(message.content || "").trim();
-    if (!text) throw new Error("Provider returned an empty response.");
+    if (!text) {
+      if (message.refusal) throw new Error(`Model refused request: ${message.refusal}`);
+      if (choice.finish_reason === "length") throw new Error("Model reached max_tokens before producing output.");
+      throw new Error("Provider returned an empty response.");
+    }
     const groundingSources = getUrlCitationSources(message.annotations || message.citations || data.citations);
     return { text, model, latencyMs: Math.round(performance.now() - t0), groundingSources };
   }
@@ -795,7 +802,7 @@ export class UnifiedAIEngine {
           { role: "user", content: groqPrompt },
         ],
         temperature: 0.9,
-        maxTokens: 2400,
+        maxTokens: 4096,
         jsonMode: true,
         provider: apiConfig.cloudProvider,
         webSearchEnabled: apiConfig.webSearchEnabled,
@@ -886,7 +893,7 @@ export class UnifiedAIEngine {
             { role: "user", content: userPrompt },
           ],
           temperature: temp,
-          maxTokens: 2400,
+          maxTokens: 4096,
           jsonMode: true,
           provider: apiConfig.cloudProvider,
           webSearchEnabled: apiConfig.webSearchEnabled,

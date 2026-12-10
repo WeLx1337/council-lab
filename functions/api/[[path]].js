@@ -687,7 +687,6 @@ async function callOpenAiCompatEdge({
     }
   }
 
-  const t0 = Date.now();
   const headers = {
     "Content-Type": "application/json",
     Authorization: `Bearer ${apiKey}`,
@@ -697,73 +696,95 @@ async function callOpenAiCompatEdge({
     headers["X-Title"] = "Council Lab";
   }
 
-  let res;
-  try {
-    res = await fetch(safeUrl, {
-      method: "POST",
-      redirect: "manual",
-      headers,
-      body: JSON.stringify(payload),
-    });
-  } catch (err) {
-    return {
-      ok: false,
-      status: 502,
-      error: `Upstream request failed: ${err?.message || "network error"}`,
-    };
-  }
-  if (res.status >= 300 && res.status < 400) {
-    return {
-      ok: false,
-      status: 502,
-      error: "Upstream endpoint attempted an HTTP redirect, which is blocked.",
-    };
-  }
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const t0 = Date.now();
+    let res;
+    try {
+      res = await fetch(safeUrl, {
+        method: "POST",
+        redirect: "manual",
+        headers,
+        body: JSON.stringify(payload),
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        status: 502,
+        error: `Upstream request failed: ${err?.message || "network error"}`,
+      };
+    }
+    if (res.status >= 300 && res.status < 400) {
+      return {
+        ok: false,
+        status: 502,
+        error: "Upstream endpoint attempted an HTTP redirect, which is blocked.",
+      };
+    }
 
-  const rawTxt = await res.text();
-  let data = {};
-  try {
-    data = rawTxt ? JSON.parse(rawTxt) : {};
-  } catch {
-    data = {};
-  }
+    const rawTxt = await res.text();
+    let data = {};
+    try {
+      data = rawTxt ? JSON.parse(rawTxt) : {};
+    } catch {
+      data = {};
+    }
 
-  if (!res.ok) {
-    return {
-      ok: false,
-      status: res.status === 429 ? 429 : 502,
-      error: formatUpstreamError(res.status, rawTxt, data),
-      retryAfterSec: res.status === 429 ? 30 : null,
-    };
-  }
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status === 429 ? 429 : 502,
+        error: formatUpstreamError(res.status, rawTxt, data),
+        retryAfterSec: res.status === 429 ? 30 : null,
+      };
+    }
 
-  let text;
-  let citations = [];
-  if (useOpenAiResponses) {
-    const content = (data?.output || [])
-      .filter((item) => item?.type === "message")
-      .flatMap((item) => item.content || []);
-    text = content
-      .filter((part) => part?.type === "output_text")
-      .map((part) => part.text || "")
-      .join("")
-      .trim();
-    citations = content.flatMap((part) => part.annotations || []);
-  } else {
-    const message = data?.choices?.[0]?.message || {};
-    text = extractChatMessageText(message.content);
-    citations = message.annotations || message.citations || data?.citations || [];
+    const choiceError = data?.error?.message || data?.choices?.[0]?.error?.message;
+    if (choiceError) {
+      return { ok: false, status: 502, error: String(choiceError) };
+    }
+
+    let text;
+    let citations = [];
+    let refusal = "";
+    let finishReason = "";
+    if (useOpenAiResponses) {
+      const content = (data?.output || [])
+        .filter((item) => item?.type === "message")
+        .flatMap((item) => item.content || []);
+      text = content
+        .filter((part) => part?.type === "output_text")
+        .map((part) => part.text || "")
+        .join("")
+        .trim();
+      citations = content.flatMap((part) => part.annotations || []);
+    } else {
+      const choice = data?.choices?.[0] || {};
+      const message = choice.message || {};
+      finishReason = String(choice.finish_reason || "");
+      refusal = String(message.refusal || "").trim();
+      text = extractChatMessageText(message.content);
+      citations = message.annotations || message.citations || data?.citations || [];
+    }
+
+    if (!text) {
+      if (refusal) return { ok: false, status: 502, error: `Model refused request: ${refusal}` };
+      if (finishReason === "length") {
+        return { ok: false, status: 502, error: "Model reached max_tokens before producing output." };
+      }
+      if (attempt === 0) continue;
+      return { ok: false, status: 502, error: "Upstream endpoint returned empty text." };
+    }
+
+    const seen = new Set();
+    const groundingSources = (Array.isArray(citations) ? citations : [])
+      .map((item) => item?.url_citation || item)
+      .map((item) => ({ title: item?.title || item?.url || "", url: item?.url || "" }))
+      .filter((item) => item.url.startsWith("https://") && !seen.has(item.url) && seen.add(item.url))
+      .slice(0, 8);
+    const result = { text, model: data?.model || payload.model, latencyMs: Date.now() - t0 };
+    if (groundingSources.length) result.groundingSources = groundingSources;
+    return { ok: true, data: result };
   }
-  if (!text) return { ok: false, status: 502, error: "Upstream endpoint returned empty text." };
-  const seen = new Set();
-  const groundingSources = (Array.isArray(citations) ? citations : [])
-    .map((item) => item?.url_citation || item)
-    .map((item) => ({ title: item?.title || item?.url || "", url: item?.url || "" }))
-    .filter((item) => item.url.startsWith("https://") && !seen.has(item.url) && seen.add(item.url))
-    .slice(0, 8);
-  const result = { text, model: data?.model || payload.model, latencyMs: Date.now() - t0 };
-  if (groundingSources.length) result.groundingSources = groundingSources;
-  return { ok: true, data: result };
 }
 
 async function callAnthropicEdge({
@@ -1056,7 +1077,7 @@ async function handleRequest(context) {
           apiKey: key,
           model: body.model || "claude-haiku-5-5",
           messages: [{ role: "user", content: "Reply with OK" }],
-          maxTokens: 16,
+          maxTokens: 256,
         });
         if (!out.ok) return jsonResponse(200, { ok: false, error: out.error });
         return jsonResponse(200, { ok: true, model: out.data.model, latencyMs: out.data.latencyMs });
@@ -1070,7 +1091,7 @@ async function handleRequest(context) {
           model: body.model || "llama-3.3-70b-versatile",
           messages: [{ role: "user", content: "Reply with OK" }],
           temperature: 0,
-          maxTokens: 16,
+          maxTokens: 256,
           env,
         });
         if (!out.ok) return jsonResponse(200, { ok: false, error: out.error });
