@@ -701,7 +701,7 @@ async function callOpenAiCompatEdge({
   try {
     res = await fetch(safeUrl, {
       method: "POST",
-      redirect: "error",
+      redirect: "manual",
       headers,
       body: JSON.stringify(payload),
     });
@@ -710,6 +710,13 @@ async function callOpenAiCompatEdge({
       ok: false,
       status: 502,
       error: `Upstream request failed: ${err?.message || "network error"}`,
+    };
+  }
+  if (res.status >= 300 && res.status < 400) {
+    return {
+      ok: false,
+      status: 502,
+      error: "Upstream endpoint attempted an HTTP redirect, which is blocked.",
     };
   }
 
@@ -789,7 +796,7 @@ async function callAnthropicEdge({
   try {
     res = await fetch("https://api.anthropic.com/v1/messages", {
       method: "POST",
-      redirect: "error",
+      redirect: "manual",
       headers: {
         "Content-Type": "application/json",
         "x-api-key": apiKey,
@@ -802,6 +809,13 @@ async function callAnthropicEdge({
       ok: false,
       status: 502,
       error: `Anthropic request failed: ${err?.message || "network error"}`,
+    };
+  }
+  if (res.status >= 300 && res.status < 400) {
+    return {
+      ok: false,
+      status: 502,
+      error: "Anthropic endpoint attempted an HTTP redirect, which is blocked.",
     };
   }
   const rawText = await res.text();
