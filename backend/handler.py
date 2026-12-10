@@ -504,6 +504,7 @@ class CouncilHandler(BaseHTTPRequestHandler):
                 system_instruction=body.get("system"),
                 temperature=float(body.get("temperature", 0.7)),
                 max_tokens=int(body.get("max_tokens", 2048)),
+                web_search_enabled=bool(body.get("webSearchEnabled", False)),
             )
             self.send_json(HTTPStatus.OK, res)
         except UpstreamAPIError as exc:
@@ -536,6 +537,8 @@ class CouncilHandler(BaseHTTPRequestHandler):
                 temperature=float(body.get("temperature", 0.9)),
                 max_tokens=int(body.get("maxTokens", 2048)),
                 json_mode=bool(body.get("jsonMode", False)),
+                provider=(body.get("provider") or "compatible").strip().lower(),
+                web_search_enabled=bool(body.get("webSearchEnabled", False)),
             )
             if auth_src == "trial" and auth_rec:
                 res["trial"] = auth_rec

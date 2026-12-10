@@ -4,12 +4,6 @@
 
 import { I18N } from "./i18n.js";
 
-export const DEFAULT_MODELS = [
-  { id: "gemini-2.5-flash-lite", label: "Gemini 2.5 Flash Lite (Fast & Cost-Efficient)" },
-  { id: "gemini-2.5-flash", label: "Gemini 2.5 Flash (High Reasoning)" },
-  { id: "gemini-2.0-flash", label: "Gemini 2.0 Flash (Secondary Fallback)" },
-];
-
 export const ENABLE_WEBGPU = true;
 
 export const LS_KEY = "cl_gemini_api_key";
@@ -109,7 +103,6 @@ export const state = {
   _resumeResolve: null,
   stopRequested: false,
   activeVoiceIdx: null,
-  models: DEFAULT_MODELS,
   batchQueue: [],
   messages: [],
   renderedMsgCount: 0,

@@ -121,9 +121,9 @@
           <div class="field">
             <label class="checkbox-row" for="webSearchToggle">
               <input id="webSearchToggle" type="checkbox" />
-              <span data-i18n="webSearchLabel">Allow Gemini to search the web when useful</span>
+            <span data-i18n="webSearchLabel">Enable provider web search when useful</span>
             </label>
-            <small class="muted" data-i18n="webSearchDisclosure">Optional; Gemini decides when to search. Google Search grounding may incur API charges per request. Available with Gemini cloud mode only.</small>
+            <small class="muted" data-i18n="webSearchDisclosure">Optional provider web search may incur extra charges. Availability depends on provider and model.</small>
           </div>
 
           <div class="field">
@@ -146,8 +146,8 @@
           </div>
 
           <div class="field hidden" id="batchedGeminiWrap">
-            <label for="batchedGeminiModelSelect" data-i18n="lblBatchedModel">Batched Gemini Model</label>
-            <select id="batchedGeminiModelSelect"></select>
+            <label for="geminiModelInput" data-i18n="lblGeminiModel">Gemini Model ID</label>
+            <input id="geminiModelInput" type="text" value="gemini-2.5-flash-lite" autocomplete="off" spellcheck="false" />
           </div>
 
           <div class="field hidden" id="groqKeyWrap">
@@ -188,6 +188,7 @@
           <div class="field hidden" id="groqModelWrap">
             <label for="groqModelSelect" data-i18n="groqModelLabel">Groq / Compatible Model</label>
             <select id="groqModelSelect"></select>
+            <small id="groqWebSearchHint" class="muted hidden" data-i18n="groqWebSearchModelHint">Groq web search requires an OpenAI GPT-OSS 20B or 120B model.</small>
           </div>
 
           <div class="field hidden" id="groqUrlWrap">

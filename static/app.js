@@ -290,7 +290,7 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     const providerConfig = {
       gemini: {
         apiKey: state.apiKey.trim(),
-        model: $("batchedGeminiModelSelect")?.value || "gemini-2.5-flash-lite",
+        model: $("geminiModelInput")?.value.trim() || "gemini-2.5-flash-lite",
         endpointUrl: "",
       },
       groq: {
@@ -315,13 +315,13 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
       },
     }[cloudProvider] || {
       apiKey: state.apiKey.trim(),
-      model: $("batchedGeminiModelSelect")?.value || "gemini-2.5-flash-lite",
+      model: $("geminiModelInput")?.value.trim() || "gemini-2.5-flash-lite",
       endpointUrl: "",
     };
     return {
       cloudProvider,
       ...providerConfig,
-      webSearchEnabled: state.webSearchEnabled && state.engineMode !== "browser-webllm" && cloudProvider === "gemini",
+      webSearchEnabled: state.webSearchEnabled && state.engineMode !== "browser-webllm",
     };
   }
 
@@ -379,7 +379,8 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
       $(`${name}KeyWrap`).classList.toggle("hidden", provider !== name);
       $(`${name}ModelWrap`).classList.toggle("hidden", provider !== name);
     });
-    $("webSearchToggle").disabled = isWebllm || !isGemini;
+    $("webSearchToggle").disabled = isWebllm;
+    $("groqWebSearchHint")?.classList.toggle("hidden", !isGroq || !state.webSearchEnabled);
   }
 
   function setWebllmProgress(show, progress = 0, text = "") {
@@ -501,9 +502,6 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     $("groqModelSelect").innerHTML = GROQ_MODELS.map(
       (m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`
     ).join("");
-    $("batchedGeminiModelSelect").innerHTML = state.models
-      .map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`)
-      .join("");
   }
 
   function getMaxTurns() {
@@ -1353,8 +1351,6 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
           $("sponsorLink").href = cfg.sponsorUrl || "#";
           $("sponsorBanner").classList.remove("hidden");
         }
-        const mRes = await fetch("/api/models").then((r) => r.json()).catch(() => null);
-        if (mRes?.models?.length) state.models = mRes.models;
       } else {
         state.backendAvailable = false;
       }
@@ -1412,6 +1408,7 @@ import { ARCHETYPES, archById, templateById } from "./templates.js";
     $("webSearchToggle").addEventListener("change", () => {
       state.webSearchEnabled = $("webSearchToggle").checked;
       safeStorageSet(LS_WEB_SEARCH, String(state.webSearchEnabled));
+      syncDrawerVisibility();
     });
 
     $("cloudProviderSelect").addEventListener("change", () => {

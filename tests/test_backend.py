@@ -10,11 +10,16 @@ import socket
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from backend import billing, config, security
 from backend.handler import CouncilHandler
-from backend.llm_proxy import call_gemini_rest, extract_gemini_grounding_sources
+from backend.llm_proxy import (
+    call_anthropic_rest,
+    call_gemini_rest,
+    call_openai_compat_rest,
+    extract_gemini_grounding_sources,
+)
 
 
 class _FakeRequest:
@@ -199,10 +204,12 @@ class HTTPIntegrationTests(unittest.TestCase):
                 "messages": [{"role": "user", "content": "Reply OK"}],
                 "system": "Be concise.",
                 "max_tokens": 16,
+                "webSearchEnabled": True,
             })
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(raw), anthropic_result)
         self.assertEqual(call_anthropic.call_args.kwargs["system_instruction"], "Be concise.")
+        self.assertTrue(call_anthropic.call_args.kwargs["web_search_enabled"])
 
         with patch("backend.handler.call_openai_compat_rest", return_value={
             "text": "OK",
@@ -214,6 +221,8 @@ class HTTPIntegrationTests(unittest.TestCase):
                 "endpointUrl": "https://api.openai.com/v1/chat/completions",
                 "model": "gpt-4.1-mini",
                 "messages": [{"role": "user", "content": "Reply OK"}],
+                "provider": "openai",
+                "webSearchEnabled": True,
             })
         self.assertEqual(status, 200)
         self.assertEqual(json.loads(raw)["text"], "OK")
@@ -221,6 +230,83 @@ class HTTPIntegrationTests(unittest.TestCase):
             call_compatible.call_args.kwargs["endpoint_url"],
             "https://api.openai.com/v1/chat/completions",
         )
+        self.assertEqual(call_compatible.call_args.kwargs["provider"], "openai")
+        self.assertTrue(call_compatible.call_args.kwargs["web_search_enabled"])
+
+    def test_provider_web_search_payloads(self) -> None:
+        def capture_compatible_payload(provider: str, model: str, json_mode: bool = False) -> tuple[dict, str, dict]:
+            response_data = {
+                "model": model,
+                "output": [{
+                    "type": "message",
+                    "content": [{"type": "output_text", "text": "Found it.", "annotations": [
+                        {"type": "url_citation", "url": "https://example.com", "title": "Example"},
+                    ]}],
+                }],
+            } if provider == "openai" else {
+                "model": model,
+                "choices": [{"message": {"content": "Found it."}}],
+            }
+            opener = MagicMock()
+            opener.open.return_value.__enter__.return_value.read.return_value = json.dumps(response_data).encode()
+            with patch("backend.llm_proxy.urllib.request.build_opener", return_value=opener), patch(
+                "backend.llm_proxy.validate_openai_endpoint",
+                return_value="https://provider.example/v1/chat/completions",
+            ):
+                result = call_openai_compat_rest(
+                    api_key="test-key",
+                    endpoint_url="https://provider.example/v1/chat/completions",
+                    model=model,
+                    messages=[{"role": "user", "content": "Find current information."}],
+                    json_mode=json_mode,
+                    provider=provider,
+                    web_search_enabled=True,
+                )
+            request = opener.open.call_args.args[0]
+            return json.loads(request.data), request.full_url, result
+
+        openai_payload, openai_url, openai_result = capture_compatible_payload("openai", "gpt-4.1-mini", True)
+        self.assertEqual(openai_url, "https://api.openai.com/v1/responses")
+        self.assertEqual(openai_payload["tools"], [{"type": "web_search", "search_context_size": "low"}])
+        self.assertEqual(openai_payload["text"]["format"]["type"], "json_object")
+        self.assertEqual(openai_result["groundingSources"], [{"title": "Example", "url": "https://example.com"}])
+
+        openrouter_payload, _, _ = capture_compatible_payload("openrouter", "openai/gpt-4.1-mini")
+        self.assertEqual(openrouter_payload["tools"][0]["type"], "openrouter:web_search")
+
+        groq_payload, _, _ = capture_compatible_payload("groq", "openai/gpt-oss-20b", True)
+        self.assertEqual(groq_payload["tools"], [{"type": "browser_search"}])
+        self.assertEqual(groq_payload["tool_choice"], "required")
+        self.assertNotIn("response_format", groq_payload)
+        with self.assertRaises(security.UpstreamAPIError):
+            call_openai_compat_rest(
+                api_key="test-key",
+                endpoint_url="https://api.groq.com/openai/v1/chat/completions",
+                model="llama-3.3-70b-versatile",
+                messages=[],
+                provider="groq",
+                web_search_enabled=True,
+            )
+
+        anthropic_opener = MagicMock()
+        anthropic_opener.open.return_value.__enter__.return_value.read.return_value = json.dumps({
+            "model": "claude-haiku-5-5",
+            "content": [{"type": "text", "text": "Found it.", "citations": [
+                {"type": "web_search_result_location", "url": "https://example.com", "title": "Example"},
+            ]}],
+        }).encode()
+        with patch("backend.llm_proxy.urllib.request.build_opener", return_value=anthropic_opener):
+            anthropic_result = call_anthropic_rest(
+                api_key="test-key",
+                model="claude-haiku-5-5",
+                messages=[{"role": "user", "content": "Find current information."}],
+                system_instruction="Be concise.",
+                web_search_enabled=True,
+            )
+        anthropic_payload = json.loads(anthropic_opener.open.call_args.args[0].data)
+        self.assertEqual(anthropic_payload["tools"][0]["type"], "web_search_20250305")
+        self.assertIn("Use web search", anthropic_payload["system"])
+        self.assertEqual(anthropic_result["groundingSources"], [{"title": "Example", "url": "https://example.com"}])
 
     def test_guest_api_trials_are_disabled_by_default_and_hidden_from_ui(self) -> None:
         self.assertFalse(config.ALLOW_GUEST_TRIAL)

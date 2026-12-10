@@ -576,22 +576,68 @@ async function callOpenAiCompatEdge({
   temperature = 0.9,
   maxTokens = 2048,
   jsonMode = false,
+  provider = "compatible",
+  webSearchEnabled = false,
   env,
 }) {
-  let safeUrl;
-  try {
-    safeUrl = validateOpenAiUrl(endpointUrl, env);
-  } catch (err) {
-    return { ok: false, status: 400, error: err.message };
+  const selectedModel = model || "llama-3.3-70b-versatile";
+  const useOpenAiResponses = webSearchEnabled && provider === "openai";
+  if (webSearchEnabled && provider === "groq" && ![
+    "openai/gpt-oss-20b",
+    "openai/gpt-oss-120b",
+    "openai/gpt-oss-safeguard-20b",
+  ].includes(selectedModel)) {
+    return {
+      ok: false,
+      status: 400,
+      error: "Groq web search requires openai/gpt-oss-20b, openai/gpt-oss-120b, or openai/gpt-oss-safeguard-20b.",
+    };
   }
 
-  const payload = {
-    model: model || "llama-3.3-70b-versatile",
-    messages: messages || [],
-    temperature: Number(temperature ?? 0.9),
-    max_tokens: Number(maxTokens || 2048),
-  };
-  if (jsonMode) payload.response_format = { type: "json_object" };
+  let safeUrl;
+  let payload;
+  if (useOpenAiResponses) {
+    safeUrl = "https://api.openai.com/v1/responses";
+    payload = {
+      model: selectedModel,
+      input: (messages || []).map((message) => ({
+        role: message.role === "system" ? "developer" : message.role,
+        content: message.content || "",
+      })),
+      tools: [{ type: "web_search", search_context_size: "low" }],
+      temperature: Number(temperature ?? 0.9),
+      max_output_tokens: Number(maxTokens || 2048),
+    };
+    if (jsonMode) payload.text = { format: { type: "json_object" } };
+  } else {
+    try {
+      safeUrl = validateOpenAiUrl(endpointUrl, env);
+    } catch (err) {
+      return { ok: false, status: 400, error: err.message };
+    }
+
+    payload = {
+      model: selectedModel,
+      messages: messages || [],
+      temperature: Number(temperature ?? 0.9),
+      max_tokens: Number(maxTokens || 2048),
+    };
+    if (webSearchEnabled && provider === "openrouter") {
+      payload.tools = [{
+        type: "openrouter:web_search",
+        parameters: { max_uses: 2, max_total_results: 6, search_context_size: "low" },
+      }];
+    }
+    if (webSearchEnabled && provider === "groq") {
+      payload.tools = [{ type: "browser_search" }];
+      payload.tool_choice = "required";
+      payload.max_completion_tokens = Number(maxTokens || 2048);
+      delete payload.max_tokens;
+    }
+    if (jsonMode && !(webSearchEnabled && provider === "groq")) {
+      payload.response_format = { type: "json_object" };
+    }
+  }
 
   const t0 = Date.now();
   const res = await fetch(safeUrl, {
@@ -622,19 +668,58 @@ async function callOpenAiCompatEdge({
     };
   }
 
-  const text = (data?.choices?.[0]?.message?.content || "").trim();
+  let text;
+  let citations = [];
+  if (useOpenAiResponses) {
+    const content = (data?.output || [])
+      .filter((item) => item?.type === "message")
+      .flatMap((item) => item.content || []);
+    text = content
+      .filter((part) => part?.type === "output_text")
+      .map((part) => part.text || "")
+      .join("")
+      .trim();
+    citations = content.flatMap((part) => part.annotations || []);
+  } else {
+    const message = data?.choices?.[0]?.message || {};
+    text = (message.content || "").trim();
+    citations = message.annotations || message.citations || data?.citations || [];
+  }
   if (!text) return { ok: false, status: 502, error: "Upstream endpoint returned empty text." };
-  return { ok: true, data: { text, model: payload.model, latencyMs: Date.now() - t0 } };
+  const seen = new Set();
+  const groundingSources = citations.map((item) => item?.url_citation || item)
+    .map((item) => ({ title: item?.title || item?.url || "", url: item?.url || "" }))
+    .filter((item) => item.url.startsWith("https://") && !seen.has(item.url) && seen.add(item.url))
+    .slice(0, 8);
+  const result = { text, model: data?.model || payload.model, latencyMs: Date.now() - t0 };
+  if (groundingSources.length) result.groundingSources = groundingSources;
+  return { ok: true, data: result };
 }
 
-async function callAnthropicEdge({ apiKey, model, messages, system, temperature = 0.7, maxTokens = 2048 }) {
+async function callAnthropicEdge({
+  apiKey,
+  model,
+  messages,
+  system,
+  temperature = 0.7,
+  maxTokens = 2048,
+  webSearchEnabled = false,
+}) {
   const payload = {
     model,
     messages: messages || [],
     max_tokens: Math.max(1, Number(maxTokens) || 2048),
     temperature: Number(temperature ?? 0.7),
   };
-  if (system) payload.system = system;
+  if (system) {
+    payload.system = system;
+    if (webSearchEnabled && !system.includes("Use web search when current or changing facts are relevant")) {
+      payload.system += "\n\nUse web search when current or changing facts are relevant, and cite sources in the answer.";
+    }
+  }
+  if (webSearchEnabled) {
+    payload.tools = [{ type: "web_search_20250305", name: "web_search", max_uses: 2 }];
+  }
 
   const startedAt = Date.now();
   const res = await fetch("https://api.anthropic.com/v1/messages", {
@@ -670,7 +755,14 @@ async function callAnthropicEdge({ apiKey, model, messages, system, temperature 
     .join("")
     .trim();
   if (!text) return { ok: false, status: 502, error: "Anthropic returned empty text." };
-  return { ok: true, data: { text, model: data.model || model, latencyMs: Date.now() - startedAt } };
+  const seen = new Set();
+  const groundingSources = (data?.content || []).flatMap((block) => block?.citations || [])
+    .map((citation) => ({ title: citation.title || citation.url || "", url: citation.url || "" }))
+    .filter((item) => item.url.startsWith("https://") && !seen.has(item.url) && seen.add(item.url))
+    .slice(0, 8);
+  const result = { text, model: data.model || model, latencyMs: Date.now() - startedAt };
+  if (groundingSources.length) result.groundingSources = groundingSources;
+  return { ok: true, data: result };
 }
 
 export async function onRequest(context) {
@@ -986,6 +1078,8 @@ export async function onRequest(context) {
         temperature: body.temperature,
         maxTokens: body.maxTokens,
         jsonMode: Boolean(body.jsonMode),
+        provider: String(body.provider || "compatible").toLowerCase(),
+        webSearchEnabled: Boolean(body.webSearchEnabled),
         env,
       });
 
@@ -1011,6 +1105,7 @@ export async function onRequest(context) {
         system: body.system,
         temperature: body.temperature,
         maxTokens: body.max_tokens,
+        webSearchEnabled: Boolean(body.webSearchEnabled),
       });
       if (!out.ok) {
         const errorPayload = { error: out.error };
