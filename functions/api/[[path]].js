@@ -47,6 +47,29 @@ function jsonResponse(status, payload, extraHeaders = {}) {
   });
 }
 
+function formatUpstreamError(status, rawTxt, data) {
+  const apiMsg = data?.error?.message || (typeof data?.error === "string" ? data.error : "");
+  if (apiMsg) return apiMsg;
+  const trimmed = String(rawTxt || "").trim();
+  if (/^<!doctype\s+html|^<html/i.test(trimmed)) {
+    const titleMatch = trimmed.match(/<title[^>]*>([^<]+)<\/title>/i);
+    const title = titleMatch ? titleMatch[1].replace(/\s+/g, " ").trim() : "HTML error page";
+    return `Upstream provider returned HTTP ${status} (${title}).`;
+  }
+  return `HTTP ${status}: ${trimmed.slice(0, 220) || "Empty error response"}`;
+}
+
+function extractChatMessageText(content) {
+  if (typeof content === "string") return content.trim();
+  if (Array.isArray(content)) {
+    return content
+      .map((part) => (typeof part === "string" ? part : part?.text || ""))
+      .join("")
+      .trim();
+  }
+  return "";
+}
+
 function checkRateLimit(ip, limitPerMin, bucket = "default") {
   const now = Date.now();
   const key = `${bucket}:${ip}`;
@@ -498,17 +521,28 @@ async function callGeminiEdge({
   for (let i = 0; i < candidates.length; i++) {
     const cand = candidates[i];
     const t0 = Date.now();
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cand)}:generateContent`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "x-goog-api-key": apiKey,
-        },
-        body: JSON.stringify(payload),
+    let res;
+    try {
+      res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(cand)}:generateContent`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "x-goog-api-key": apiKey,
+          },
+          body: JSON.stringify(payload),
+        }
+      );
+    } catch (err) {
+      lastStatus = 502;
+      lastErr = `Network error calling Gemini (${cand}): ${err?.message || "fetch failed"}`;
+      if (i === 0 && !primaryErr) {
+        primaryStatus = lastStatus;
+        primaryErr = lastErr;
       }
-    );
+      continue;
+    }
     const rawTxt = await res.text();
     let data = {};
     try {
@@ -556,7 +590,7 @@ async function callGeminiEdge({
     }
 
     lastStatus = res.status === 429 || res.status === 503 ? res.status : 502;
-    lastErr = data?.error?.message || `HTTP ${res.status}: ${rawTxt.slice(0, 220)}`;
+    lastErr = formatUpstreamError(res.status, rawTxt, data);
     if (i === 0) {
       primaryStatus = lastStatus;
       primaryErr = lastErr;
@@ -654,16 +688,30 @@ async function callOpenAiCompatEdge({
   }
 
   const t0 = Date.now();
-  const res = await fetch(safeUrl, {
-    method: "POST",
-    redirect: "error",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-      "User-Agent": "CouncilLab-Edge/3.0",
-    },
-    body: JSON.stringify(payload),
-  });
+  const headers = {
+    "Content-Type": "application/json",
+    Authorization: `Bearer ${apiKey}`,
+  };
+  if (safeUrl.includes("openrouter.ai")) {
+    headers["HTTP-Referer"] = "https://council-lab.pages.dev";
+    headers["X-Title"] = "Council Lab";
+  }
+
+  let res;
+  try {
+    res = await fetch(safeUrl, {
+      method: "POST",
+      redirect: "error",
+      headers,
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      status: 502,
+      error: `Upstream request failed: ${err?.message || "network error"}`,
+    };
+  }
 
   const rawTxt = await res.text();
   let data = {};
@@ -677,7 +725,7 @@ async function callOpenAiCompatEdge({
     return {
       ok: false,
       status: res.status === 429 ? 429 : 502,
-      error: data?.error?.message || `HTTP ${res.status}: ${rawTxt.slice(0, 220)}`,
+      error: formatUpstreamError(res.status, rawTxt, data),
       retryAfterSec: res.status === 429 ? 30 : null,
     };
   }
@@ -696,12 +744,13 @@ async function callOpenAiCompatEdge({
     citations = content.flatMap((part) => part.annotations || []);
   } else {
     const message = data?.choices?.[0]?.message || {};
-    text = (message.content || "").trim();
+    text = extractChatMessageText(message.content);
     citations = message.annotations || message.citations || data?.citations || [];
   }
   if (!text) return { ok: false, status: 502, error: "Upstream endpoint returned empty text." };
   const seen = new Set();
-  const groundingSources = citations.map((item) => item?.url_citation || item)
+  const groundingSources = (Array.isArray(citations) ? citations : [])
+    .map((item) => item?.url_citation || item)
     .map((item) => ({ title: item?.title || item?.url || "", url: item?.url || "" }))
     .filter((item) => item.url.startsWith("https://") && !seen.has(item.url) && seen.add(item.url))
     .slice(0, 8);
@@ -736,16 +785,25 @@ async function callAnthropicEdge({
   }
 
   const startedAt = Date.now();
-  const res = await fetch("https://api.anthropic.com/v1/messages", {
-    method: "POST",
-    redirect: "error",
-    headers: {
-      "Content-Type": "application/json",
-      "x-api-key": apiKey,
-      "anthropic-version": "2023-06-01",
-    },
-    body: JSON.stringify(payload),
-  });
+  let res;
+  try {
+    res = await fetch("https://api.anthropic.com/v1/messages", {
+      method: "POST",
+      redirect: "error",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": apiKey,
+        "anthropic-version": "2023-06-01",
+      },
+      body: JSON.stringify(payload),
+    });
+  } catch (err) {
+    return {
+      ok: false,
+      status: 502,
+      error: `Anthropic request failed: ${err?.message || "network error"}`,
+    };
+  }
   const rawText = await res.text();
   let data = {};
   try {
@@ -758,7 +816,7 @@ async function callAnthropicEdge({
     return {
       ok: false,
       status: [400, 401, 403, 429].includes(res.status) ? res.status : 502,
-      error: data?.error?.message || `Anthropic HTTP ${res.status}: ${rawText.slice(0, 220)}`,
+      error: formatUpstreamError(res.status, rawText, data),
       retryAfterSec: res.status === 429 ? 30 : null,
     };
   }
@@ -780,6 +838,16 @@ async function callAnthropicEdge({
 }
 
 export async function onRequest(context) {
+  try {
+    return await handleRequest(context);
+  } catch (err) {
+    return jsonResponse(500, {
+      error: err?.message || "Internal edge API error.",
+    });
+  }
+}
+
+async function handleRequest(context) {
   const { request, env } = context;
   const url = new URL(request.url);
   const path = url.pathname;

@@ -45,7 +45,13 @@ async function safeJson(res) {
   try {
     return txt ? JSON.parse(txt) : {};
   } catch {
-    return { error: `HTTP ${res.status}: ${txt.slice(0, 180) || "Invalid server response"}` };
+    const trimmed = txt.trim();
+    if (/^<!doctype\s+html|^<html/i.test(trimmed)) {
+      const titleMatch = trimmed.match(/<title[^>]*>([^<]+)<\/title>/i);
+      const title = titleMatch ? titleMatch[1].replace(/\s+/g, " ").trim() : "HTML error page";
+      return { error: `HTTP ${res.status}: ${title}` };
+    }
+    return { error: `HTTP ${res.status}: ${trimmed.slice(0, 180) || "Invalid server response"}` };
   }
 }
 
@@ -668,7 +674,9 @@ export class UnifiedAIEngine {
       return { text, model: data.model || model, latencyMs: Math.round(performance.now() - t0), groundingSources };
     }
     const message = data.choices?.[0]?.message || {};
-    const text = (message.content || "").trim();
+    const text = Array.isArray(message.content)
+      ? message.content.map((part) => (typeof part === "string" ? part : part?.text || "")).join("").trim()
+      : String(message.content || "").trim();
     if (!text) throw new Error("Provider returned an empty response.");
     const groundingSources = getUrlCitationSources(message.annotations || message.citations || data.citations);
     return { text, model, latencyMs: Math.round(performance.now() - t0), groundingSources };
