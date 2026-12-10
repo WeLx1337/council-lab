@@ -13,7 +13,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from backend import billing, config
-from backend.llm_proxy import call_gemini_rest, call_openai_compat_rest
+from backend.llm_proxy import call_anthropic_rest, call_gemini_rest, call_openai_compat_rest
 from backend.security import (
     UpstreamAPIError,
     check_ip_rate_limit,
@@ -32,7 +32,7 @@ CSP_POLICY = (
     "img-src 'self' data: blob:; "
     "worker-src 'self' blob:; "
     "connect-src 'self' https://generativelanguage.googleapis.com https://api.groq.com "
-    "https://api.openai.com https://openrouter.ai https://api.together.xyz "
+    "https://api.openai.com https://openrouter.ai https://api.together.xyz https://api.anthropic.com "
     "https://esm.run https://cdn.jsdelivr.net https://huggingface.co https://*.hf.co "
     "https://raw.githubusercontent.com; "
     "frame-ancestors 'self'; "
@@ -144,7 +144,7 @@ class CouncilHandler(BaseHTTPRequestHandler):
         *,
         trial_token: str = "",
     ) -> tuple[str, str, dict | None]:
-        """Return the API key and auth source, atomically reserving guest trial calls."""
+        """Return the API key and auth source, reserving a guest call when enabled."""
         user_key = (user_supplied_key or "").strip()
         if user_key:
             return user_key, "byok", None
@@ -153,15 +153,15 @@ class CouncilHandler(BaseHTTPRequestHandler):
         if t_tok and config.ALLOW_GUEST_TRIAL:
             owner_key = config.OWNER_PAID_GROQ_KEY if provider == "groq" else (config.OWNER_PAID_GEMINI_KEY or config.DEFAULT_API_KEY)
             if not owner_key:
-                raise UpstreamAPIError("Server key is not configured for free quick sessions.", status_code=503)
+                raise UpstreamAPIError("No shared API trial is available. Add your own provider API key.", status_code=503)
             trial_rec, t_status = billing.reserve_trial_call(t_tok)
             if t_status == "no_calls_left":
                 raise UpstreamAPIError(
-                    "Current free session call budget finished. Start your next free session or add your own API key.",
+                    "No shared API trial is available. Add your own provider API key.",
                     status_code=402,
                 )
             if t_status != "ok" or not trial_rec:
-                raise UpstreamAPIError("Invalid or expired free trial session token.", status_code=401)
+                raise UpstreamAPIError("Invalid or expired session token.", status_code=401)
             return owner_key, "trial", trial_rec
 
         if config.ALLOW_SERVER_KEY and provider == "gemini" and config.DEFAULT_API_KEY:
@@ -368,6 +368,10 @@ class CouncilHandler(BaseHTTPRequestHandler):
             self._handle_openai_compat(body)
             return
 
+        if path == "/api/anthropic":
+            self._handle_anthropic(body)
+            return
+
         if path == "/api/generate":
             self._handle_generate(body)
             return
@@ -398,7 +402,7 @@ class CouncilHandler(BaseHTTPRequestHandler):
     def _handle_trial_start_session(self, body: dict) -> None:
         has_trial_key = bool(config.OWNER_PAID_GEMINI_KEY or config.DEFAULT_API_KEY)
         if not config.ALLOW_GUEST_TRIAL or not has_trial_key:
-            self.send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Free quick server trial is unavailable on this deployment."})
+            self.send_json(HTTPStatus.FORBIDDEN, {"ok": False, "error": "Guest API trials are disabled. Add your own provider API key."})
             return
         retry = check_ip_rate_limit(self._client_ip(), 20, bucket="trial_start")
         if retry:
@@ -420,7 +424,7 @@ class CouncilHandler(BaseHTTPRequestHandler):
                 HTTPStatus.PAYMENT_REQUIRED,
                 {
                     "ok": False,
-                    "error": "Your free server sessions are used up. Add your own API key (BYOK) or switch to In-Browser AI.",
+                    "error": "Guest API trials are disabled. Add your own provider API key or switch to local WebGPU AI.",
                     "trial": trial_rec,
                 },
                 extra_headers=cookie_headers,
@@ -431,10 +435,26 @@ class CouncilHandler(BaseHTTPRequestHandler):
 
     def _handle_test_key(self, body: dict) -> None:
         provider = (body.get("provider") or "gemini").strip().lower()
-        if provider == "groq":
+        if provider == "anthropic":
             api_key = (body.get("apiKey") or "").strip()
             if not api_key:
-                self.send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Please enter your Groq/OpenAI-compatible API key first."})
+                self.send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Please enter your Anthropic API key first."})
+                return
+            try:
+                res = call_anthropic_rest(
+                    api_key=api_key,
+                    model=(body.get("model") or "claude-haiku-5-5").strip(),
+                    messages=[{"role": "user", "content": "Reply with OK"}],
+                    max_tokens=16,
+                )
+                self.send_json(HTTPStatus.OK, {"ok": True, "model": res["model"], "latencyMs": res["latencyMs"]})
+            except UpstreamAPIError as exc:
+                self.send_json(HTTPStatus.OK, {"ok": False, "error": str(exc)})
+            return
+        if provider in ("compatible", "groq", "openai", "openrouter"):
+            api_key = (body.get("apiKey") or "").strip()
+            if not api_key:
+                self.send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": "Please enter your provider API key first."})
                 return
             try:
                 res = call_openai_compat_rest(
@@ -470,6 +490,27 @@ class CouncilHandler(BaseHTTPRequestHandler):
             self.send_json(HTTPStatus.OK, {"ok": True, "model": res["model"], "latencyMs": res["latencyMs"]})
         except Exception as exc:
             self.send_json(HTTPStatus.OK, {"ok": False, "error": str(exc)})
+
+    def _handle_anthropic(self, body: dict) -> None:
+        api_key = (body.get("apiKey") or "").strip()
+        if not api_key:
+            self.send_json(HTTPStatus.BAD_REQUEST, {"error": "Please enter your Anthropic API key."})
+            return
+        try:
+            res = call_anthropic_rest(
+                api_key=api_key,
+                model=(body.get("model") or "claude-haiku-5-5").strip(),
+                messages=body.get("messages") or [],
+                system_instruction=body.get("system"),
+                temperature=float(body.get("temperature", 0.7)),
+                max_tokens=int(body.get("max_tokens", 2048)),
+            )
+            self.send_json(HTTPStatus.OK, res)
+        except UpstreamAPIError as exc:
+            payload = {"error": str(exc)}
+            if exc.retry_after_sec is not None:
+                payload["retryAfterSec"] = exc.retry_after_sec
+            self.send_json(exc.status_code, payload)
 
     def _handle_openai_compat(self, body: dict) -> None:
         try:
@@ -526,7 +567,7 @@ class CouncilHandler(BaseHTTPRequestHandler):
         if not api_key:
             self.send_json(
                 HTTPStatus.BAD_REQUEST,
-                {"error": "Free trial sessions used up. Add your own API key (BYOK) or switch to In-Browser AI."},
+                {"error": "Add your Gemini API key or switch to In-Browser AI."},
             )
             return
 

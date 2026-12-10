@@ -21,8 +21,8 @@
 - **Zero-Signup Sharing & Social Verdict Cards**  
   Export **1200×675 PNG Verdict Cards** (HTML5 Canvas, Dark/Light & RTL/LTR aware), zero-database URL-hash share links (`#brief=...`), Markdown transcripts, and clean print/PDF briefs.
 - **Dual AI Execution Engines**  
-  1. **Batched Cloud API (`batched-api`)**: Simulates an entire multi-persona round in a single structured JSON call (~75% fewer requests) via your **Google Gemini** or **Groq / OpenAI-compatible** API key, with optional free server trial sessions.
-  2. **In-Browser WebGPU AI (`browser-webllm`)**: Runs quantized 1B–3B models (`Llama-3.2`, `Qwen2.5-3B` for Arabic) locally inside the browser via `@mlc-ai/web-llm` with **\$0 API cost**.
+  1. **Batched Cloud API (`batched-api`)**: Simulates an entire multi-persona round in a single structured JSON call (~75% fewer requests) using your own **Gemini, OpenAI, OpenRouter, Groq, or Anthropic** API key. Provider charges and limits apply; Council Lab does not provide free cloud API calls.
+  2. **In-Browser WebGPU AI (`browser-webllm`)**: Runs quantized 1B–3B models (`Llama-3.2`, `Qwen2.5-3B` for Arabic) locally inside the browser. It needs no API key, but performance depends on your GPU and can lag on low-end hardware.
 
 ---
 
@@ -34,15 +34,16 @@ Designed as a zero-framework, dependency-free full-stack web application that ru
 flowchart LR
   User["Browser UI (ES Modules · EN/AR RTL)"] --> LocalAI["In-Browser WebGPU (@mlc-ai/web-llm)"]
   User --> Edge["Cloudflare Pages Functions / Python Server"]
-  Edge --> D1[("Cloudflare D1 / SQLite (Trials & Scoped History)")]
+  Edge --> D1[("Cloudflare D1 / SQLite (Scoped History)")]
   Edge --> Gemini["Gemini 2.5 Fallback Chain"]
   Edge --> Compat["SSRF-Guarded OpenAI / Groq Proxy"]
+  Edge --> Anthropic["Anthropic Messages API"]
 ```
 
 ### Technical & Security Highlights
 - **Zero-Build Vanilla ES Modules:** Modular client architecture (`app.js`, `aiEngine.js`, `prompts.js`, `render.js`, `shareCard.js`, `templates.js`, `i18n.js`, `state.js`) with incremental DOM updates, accessible focus-trapped modals, and mixed-script `unicode-bidi: plaintext` isolation.
 - **SSRF & Proxy Hardening:** Strict `https://` enforcement, upstream host allowlisting (`ALLOWED_OPENAI_HOSTS`), redirect blocking, private/loopback IPv4 & IPv6 resolution checks (Python backend), and strict Content-Security-Policy (`CSP`) headers.
-- **Abuse-Safe Guest Trials:** Atomic session & call reservation (`HttpOnly` cookies + SHA-256 IP daily CGNAT-tolerant caps) with automatic trial-call refunds on upstream provider errors, plus Web Crypto HMAC-SHA256 stateless fallback on the Edge when D1 is unbound.
+- **Provider API Support:** Gemini uses its native API; OpenAI, OpenRouter, and Groq use the guarded OpenAI-compatible proxy; Anthropic uses its Messages API. User keys stay in browser storage and are not written to the app database.
 - **Resilient Structured Output Parser:** Custom JSON repair & candidate extraction state machine (`repairJsonCandidate`) plus multi-model `429`/`503` automatic fallback across `gemini-2.5-flash-lite`, `gemini-2.5-flash`, and `gemini-2.0-flash`.
 
 ---
@@ -62,9 +63,9 @@ flowchart LR
 
 ```text
 ├── static/                   # Zero-build ES module frontend, bilingual i18n, Canvas PNG exporter
-├── functions/api/[[path]].js # Cloudflare Pages Functions Edge API (trials, LLM proxy, D1 sync)
+├── functions/api/[[path]].js # Cloudflare Pages Functions Edge API (LLM proxies, D1 sync)
 ├── cloudflare/schema.sql     # Cloudflare D1 SQLite schema for edge deployments
-├── backend/                  # Zero-dependency Python 3 server, SQLite trials/history/metrics, SSRF guards
+├── backend/                  # Zero-dependency Python 3 server, SQLite history/metrics, SSRF guards
 ├── tests/test_backend.py     # Unit & in-memory HTTP integration test suite
 ├── wrangler.toml             # Cloudflare Pages & D1 configuration
 └── Dockerfile / render.yaml  # Container & Render self-hosting definitions
@@ -95,8 +96,7 @@ python -m unittest discover -s tests -v
 # Deploy static frontend + Edge API functions
 npx wrangler pages deploy static --project-name council-lab
 
-# Optional: enable 2 free server trial sessions on the Edge
-npx wrangler pages secret put GEMINI_API_KEY --project-name council-lab
+# No shared free-trial API key is needed; users configure their own provider key in the app.
 ```
 
 ---

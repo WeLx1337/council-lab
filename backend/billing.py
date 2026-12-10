@@ -1,4 +1,4 @@
-"""SQLite persistence for guest trials, scoped cloud history, and metrics."""
+"""SQLite persistence for legacy guest sessions, scoped cloud history, and metrics."""
 
 from __future__ import annotations
 
@@ -92,7 +92,7 @@ def get_metrics(db_path: Path | None = None) -> dict[str, int]:
     return {row[0]: int(row[1]) for row in rows}
 
 
-# --- Guest Trial Sessions (2 free sessions per token, 24h CGNAT-safe IP cap) ---
+# --- Legacy Guest Sessions ---
 
 def hash_client_ip(client_ip: str) -> str:
     raw = f"{config.TRIAL_IP_SALT}:{client_ip}".encode("utf-8")
@@ -145,7 +145,7 @@ def get_trial_status(trial_token: str, client_ip: str, db_path: Path | None = No
 
 
 def start_trial_session(trial_token: str, client_ip: str, db_path: Path | None = None) -> tuple[dict, str]:
-    """Claim or reuse a guest trial token and atomically unlock 1 free server session."""
+    """Claim or reuse a guest token and atomically unlock one server session."""
     tok = (trial_token or "").strip()
     ip_h = hash_client_ip(client_ip)
     now = int(time.time())

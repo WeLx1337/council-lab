@@ -14,6 +14,9 @@ export const ENABLE_WEBGPU = true;
 
 export const LS_KEY = "cl_gemini_api_key";
 export const LS_GROQ_KEY = "cl_groq_api_key";
+export const LS_OPENAI_KEY = "cl_openai_api_key";
+export const LS_OPENROUTER_KEY = "cl_openrouter_api_key";
+export const LS_ANTHROPIC_KEY = "cl_anthropic_api_key";
 export const LS_CLOUD_PROV = "cl_cloud_provider";
 export const LS_ENGINE_MODE = "cl_engine_mode";
 export const LS_TEMPLATE = "cl_template_id";
@@ -24,7 +27,6 @@ export const LS_TUTORIAL = "cl_tutorial_seen";
 export const LS_SIMPLE_MODE = "cl_advanced_open";
 export const LS_HERO_DISMISSED = "cl_hero_dismissed";
 export const LS_METRICS = "cl_metrics";
-export const LS_TRIAL_TOKEN = "cl_trial_token";
 export const LS_WEB_SEARCH = "cl_web_search";
 export const LS_WEBLLM_MODEL = "cl_webllm_model";
 export const LS_WEBLLM_MANUAL = "cl_webllm_manual";
@@ -94,16 +96,11 @@ export const state = {
   webgpuProfile: null,
   webllmModelAuto: true,
   webSearchEnabled: safeStorageGet(LS_WEB_SEARCH, "false") === "true",
-  trial: {
-    enabled: false,
-    token: safeStorageGet(LS_TRIAL_TOKEN, ""),
-    sessionsTotal: 2,
-    sessionsUsed: 0,
-    sessionsRemaining: 2,
-    activeCallsRemaining: 0,
-  },
   apiKey: safeStorageGetWithLegacy(LS_KEY, "hc_gemini_api_key", ""),
   groqKey: safeStorageGetWithLegacy(LS_GROQ_KEY, "hc_groq_api_key", ""),
+  openaiKey: safeStorageGet(LS_OPENAI_KEY, ""),
+  openrouterKey: safeStorageGet(LS_OPENROUTER_KEY, ""),
+  anthropicKey: safeStorageGet(LS_ANTHROPIC_KEY, ""),
   cloudProvider: safeStorageGetWithLegacy(LS_CLOUD_PROV, "hc_cloud_provider", "gemini"),
   runId: null,
   status: "idle",

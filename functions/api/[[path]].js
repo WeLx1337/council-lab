@@ -1,7 +1,7 @@
 /**
  * Cloudflare Pages Functions Edge API for Council Lab
  * Mirrors the Python backend routes (/api/*) with:
- *   - Zero-cost BYOK + Server-managed 2-Session Guest Trial (D1 SQLite or Web Crypto HMAC fallback)
+ *   - Provider API proxies and scoped saved-run support
  *   - Gemini 2.5 model fallback chain + SSRF-protected OpenAI-compatible proxy
  *   - Token-scoped D1 run history sync (graceful localStorage fallback when D1 is unbound)
  */
@@ -159,13 +159,12 @@ function buildTrialCookie(token, isHttps = true) {
 
 function getTrialConfig(env) {
   const ownerKey = (env.OWNER_PAID_GEMINI_KEY || env.GEMINI_API_KEY || "").trim();
-  const allowTrial = String(env.ALLOW_GUEST_TRIAL ?? "true").toLowerCase() === "true";
   const sessionsTotal = Math.max(1, parseInt(env.GUEST_TRIAL_SESSIONS || "2", 10) || 2);
   const callsPerSession = Math.max(2, parseInt(env.GUEST_TRIAL_CALLS_PER_SESSION || "10", 10) || 10);
   const maxIpSessions = Math.max(2, parseInt(env.TRIAL_MAX_IP_SESSIONS || "15", 10) || 15);
   return {
     ownerKey,
-    enabled: Boolean(allowTrial && ownerKey),
+    enabled: false,
     sessionsTotal,
     callsPerSession,
     maxIpSessions,
@@ -367,12 +366,12 @@ async function consumeTrialCall(token, env, cfg) {
   if (env.DB && token.startsWith("trl_")) {
     try {
       const row = await env.DB.prepare("SELECT * FROM guest_trials WHERE trial_token = ?").bind(token).first();
-      if (!row) return { ok: false, status: 401, error: "Invalid or expired free trial session token." };
+      if (!row) return { ok: false, status: 401, error: "Invalid or expired session token." };
       if (Number(row.active_calls_remaining || 0) <= 0) {
         return {
           ok: false,
           status: 402,
-          error: "Current free session call budget finished. Start your next free session or add your own API key.",
+          error: "No shared API trial is available. Add your own provider API key.",
         };
       }
       await env.DB.prepare(
@@ -405,12 +404,12 @@ async function consumeTrialCall(token, env, cfg) {
   }
 
   const st = await verifyStatelessTrial(token, env);
-  if (!st) return { ok: false, status: 401, error: "Invalid or expired free trial session token." };
+  if (!st) return { ok: false, status: 401, error: "Invalid or expired session token." };
   if (st.calls <= 0) {
     return {
       ok: false,
       status: 402,
-      error: "Current free session call budget finished. Start your next free session or add your own API key.",
+      error: "No shared API trial is available. Add your own provider API key.",
     };
   }
   const nextState = { ...st, calls: st.calls - 1 };
@@ -628,6 +627,52 @@ async function callOpenAiCompatEdge({
   return { ok: true, data: { text, model: payload.model, latencyMs: Date.now() - t0 } };
 }
 
+async function callAnthropicEdge({ apiKey, model, messages, system, temperature = 0.7, maxTokens = 2048 }) {
+  const payload = {
+    model,
+    messages: messages || [],
+    max_tokens: Math.max(1, Number(maxTokens) || 2048),
+    temperature: Number(temperature ?? 0.7),
+  };
+  if (system) payload.system = system;
+
+  const startedAt = Date.now();
+  const res = await fetch("https://api.anthropic.com/v1/messages", {
+    method: "POST",
+    redirect: "error",
+    headers: {
+      "Content-Type": "application/json",
+      "x-api-key": apiKey,
+      "anthropic-version": "2023-06-01",
+    },
+    body: JSON.stringify(payload),
+  });
+  const rawText = await res.text();
+  let data = {};
+  try {
+    data = rawText ? JSON.parse(rawText) : {};
+  } catch {
+    data = {};
+  }
+
+  if (!res.ok) {
+    return {
+      ok: false,
+      status: [400, 401, 403, 429].includes(res.status) ? res.status : 502,
+      error: data?.error?.message || `Anthropic HTTP ${res.status}: ${rawText.slice(0, 220)}`,
+      retryAfterSec: res.status === 429 ? 30 : null,
+    };
+  }
+
+  const text = (data?.content || [])
+    .filter((block) => block?.type === "text")
+    .map((block) => block.text || "")
+    .join("")
+    .trim();
+  if (!text) return { ok: false, status: 502, error: "Anthropic returned empty text." };
+  return { ok: true, data: { text, model: data.model || model, latencyMs: Date.now() - startedAt } };
+}
+
 export async function onRequest(context) {
   const { request, env } = context;
   const url = new URL(request.url);
@@ -790,7 +835,7 @@ export async function onRequest(context) {
 
     if (path === "/api/trial/start-session") {
       if (!trialCfg.enabled) {
-        return jsonResponse(403, { ok: false, error: "Free quick server trial is unavailable on this deployment." });
+        return jsonResponse(403, { ok: false, error: "Guest API trials are disabled. Add your own provider API key." });
       }
       const retry = checkRateLimit(clientIp, 15, "trial_start");
       if (retry) {
@@ -805,7 +850,7 @@ export async function onRequest(context) {
           402,
           {
             ok: false,
-            error: "Your 2 free server sessions are used up. Add your free Gemini/Groq API key (BYOK) or switch to In-Browser AI.",
+            error: "Guest API trials are disabled. Add your own provider API key or switch to local WebGPU AI.",
             trial: res.trial,
           },
           headers
@@ -816,9 +861,21 @@ export async function onRequest(context) {
 
     if (path === "/api/test-key") {
       const provider = String(body.provider || "gemini").toLowerCase();
-      if (provider === "groq") {
+      if (provider === "anthropic") {
         const key = String(body.apiKey || "").trim();
-        if (!key) return jsonResponse(400, { ok: false, error: "Please enter your Groq/OpenAI-compatible API key." });
+        if (!key) return jsonResponse(400, { ok: false, error: "Please enter your Anthropic API key." });
+        const out = await callAnthropicEdge({
+          apiKey: key,
+          model: body.model || "claude-haiku-5-5",
+          messages: [{ role: "user", content: "Reply with OK" }],
+          maxTokens: 16,
+        });
+        if (!out.ok) return jsonResponse(200, { ok: false, error: out.error });
+        return jsonResponse(200, { ok: true, model: out.data.model, latencyMs: out.data.latencyMs });
+      }
+      if (provider !== "gemini") {
+        const key = String(body.apiKey || "").trim();
+        if (!key) return jsonResponse(400, { ok: false, error: "Please enter your provider API key." });
         const out = await callOpenAiCompatEdge({
           apiKey: key,
           endpointUrl: body.endpointUrl,
@@ -860,7 +917,7 @@ export async function onRequest(context) {
         const tok = resolveTrialToken(body.trialToken || "");
         if (!tok || !trialCfg.enabled) {
           return jsonResponse(400, {
-            error: "Add your free Gemini/Groq API key (BYOK) or use In-Browser AI to run sessions.",
+            error: "Add your own Gemini API key or use In-Browser AI to run sessions.",
           });
         }
         const consumed = await consumeTrialCall(tok, env, trialCfg);
@@ -942,6 +999,25 @@ export async function onRequest(context) {
       const payload = { ...out.data, authSource };
       if (trialResult?.trial) payload.trial = trialResult.trial;
       return jsonResponse(200, payload, extraHeaders);
+    }
+
+    if (path === "/api/anthropic") {
+      const key = String(body.apiKey || "").trim();
+      if (!key) return jsonResponse(400, { error: "Please enter your Anthropic API key." });
+      const out = await callAnthropicEdge({
+        apiKey: key,
+        model: body.model || "claude-haiku-5-5",
+        messages: body.messages,
+        system: body.system,
+        temperature: body.temperature,
+        maxTokens: body.max_tokens,
+      });
+      if (!out.ok) {
+        const errorPayload = { error: out.error };
+        if (out.retryAfterSec) errorPayload.retryAfterSec = out.retryAfterSec;
+        return jsonResponse(out.status, errorPayload);
+      }
+      return jsonResponse(200, out.data);
     }
 
     if (path === "/api/runs") {

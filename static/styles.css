@@ -155,6 +155,9 @@ html[dir="rtl"] body {
 .field-inline-end { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 8px; }
 .key-help { font-size: 12px; }
 .key-help a { color: var(--primary); font-weight: 600; }
+.api-notice { margin: 8px 0 0; padding: 9px 11px; border: 1px solid var(--border); border-radius: 9px; font-size: 12px; line-height: 1.5; }
+.webllm-performance-warning { background: rgba(251, 191, 36, 0.1); border-color: rgba(251, 191, 36, 0.38); color: var(--text); }
+.api-cost-warning { background: var(--bg-card); color: var(--text-muted); }
 
 .saved-runs-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; max-height: 240px; overflow-y: auto; }
 .saved-run-item { background: var(--bg-card); border: 1px solid var(--border); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 6px; box-shadow: var(--shadow); }
@@ -575,16 +578,6 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--p
 }
 .arena-step.done {
   border-color: rgba(52, 211, 153, 0.45); color: var(--v3);
-}
-
-.trial-pill {
-  padding: 4px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; cursor: pointer; font-family: inherit;
-  background: rgba(52, 211, 153, 0.14); color: var(--v3); border: 1px solid rgba(52, 211, 153, 0.35);
-  white-space: nowrap; transition: 0.15s ease;
-}
-.trial-pill:hover { border-color: var(--primary); }
-.trial-pill.trial-empty {
-  background: rgba(245, 158, 11, 0.14); color: var(--v2); border-color: rgba(245, 158, 11, 0.35);
 }
 
 .pricing-grid.pricing-3col {

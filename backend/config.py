@@ -50,8 +50,8 @@ IS_PUBLIC_BIND = DEFAULT_HOST not in ("127.0.0.1", "localhost", "::1")
 ALLOW_SERVER_KEY = _get(ENV_VARS, "ALLOW_SERVER_KEY", "false" if IS_PUBLIC_BIND else "true").lower() == "true"
 ALLOW_SERVER_RUNS = _get(ENV_VARS, "ALLOW_SERVER_RUNS", "false" if IS_PUBLIC_BIND else "true").lower() == "true"
 
-# Guest trials: 2 free sessions per token (localStorage + HttpOnly cookie), 15/24h per IP for mobile CGNAT
-ALLOW_GUEST_TRIAL = _get(ENV_VARS, "ALLOW_GUEST_TRIAL", "true").lower() == "true"
+# The application no longer offers shared guest API trials.
+ALLOW_GUEST_TRIAL = False
 GUEST_TRIAL_SESSIONS = int(_get(ENV_VARS, "GUEST_TRIAL_SESSIONS", "2"))
 GUEST_TRIAL_CALLS_PER_SESSION = int(_get(ENV_VARS, "GUEST_TRIAL_CALLS_PER_SESSION", "10"))
 TRIAL_MAX_IP_SESSIONS = int(_get(ENV_VARS, "TRIAL_MAX_IP_SESSIONS", "15"))

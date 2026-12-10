@@ -222,3 +222,65 @@ def call_openai_compat_rest(
         raise UpstreamAPIError(f"HTTP {exc.code}: {err_body}", status_code=502) from exc
     except (urllib.error.URLError, TimeoutError) as exc:
         raise UpstreamAPIError(f"Network/timeout error: {exc}", status_code=502) from exc
+
+
+def call_anthropic_rest(
+    *,
+    api_key: str,
+    model: str,
+    messages: list[dict],
+    system_instruction: str | None = None,
+    temperature: float = 0.7,
+    max_tokens: int = 2048,
+) -> dict:
+    payload: dict = {
+        "model": model,
+        "messages": messages,
+        "temperature": temperature,
+        "max_tokens": max(1, int(max_tokens)),
+    }
+    if system_instruction:
+        payload["system"] = system_instruction
+
+    req = urllib.request.Request(
+        "https://api.anthropic.com/v1/messages",
+        data=json.dumps(payload).encode("utf-8"),
+        method="POST",
+        headers={
+            "Content-Type": "application/json",
+            "x-api-key": api_key,
+            "anthropic-version": "2023-06-01",
+            "User-Agent": "CouncilLab/2.2",
+        },
+    )
+    opener = urllib.request.build_opener(NoRedirectHandler)
+    t0 = time.perf_counter()
+    try:
+        with opener.open(req, timeout=40) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            blocks = data.get("content") or []
+            text = "".join(
+                block.get("text", "")
+                for block in blocks
+                if isinstance(block, dict) and block.get("type") == "text"
+            ).strip()
+            if not text:
+                raise UpstreamAPIError("Anthropic returned empty text.")
+            return {
+                "text": text,
+                "model": data.get("model") or model,
+                "latencyMs": int((time.perf_counter() - t0) * 1000),
+            }
+    except UpstreamAPIError:
+        raise
+    except urllib.error.HTTPError as exc:
+        err_body = exc.read().decode("utf-8", errors="replace")
+        try:
+            error = json.loads(err_body).get("error", {}).get("message")
+        except (json.JSONDecodeError, AttributeError):
+            error = ""
+        status = exc.code if exc.code in (400, 401, 403, 429) else 502
+        retry_after = 30 if exc.code == 429 else None
+        raise UpstreamAPIError(error or f"Anthropic HTTP {exc.code}: {err_body[:220]}", status_code=status, retry_after_sec=retry_after) from exc
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise UpstreamAPIError(f"Anthropic network/timeout error: {exc}", status_code=502) from exc

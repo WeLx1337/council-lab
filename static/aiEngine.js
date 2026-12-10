@@ -16,8 +16,13 @@ export const WEBLLM_MODELS = [
 ];
 
 export const GROQ_DEFAULT_URL = "https://api.groq.com/openai/v1/chat/completions";
+export const OPENAI_DEFAULT_URL = "https://api.openai.com/v1/chat/completions";
+export const OPENROUTER_DEFAULT_URL = "https://openrouter.ai/api/v1/chat/completions";
+export const ANTHROPIC_DEFAULT_MODEL = "claude-haiku-5-5";
+export const OPENAI_DEFAULT_MODEL = "gpt-4.1-mini";
+export const OPENROUTER_DEFAULT_MODEL = "openai/gpt-4.1-mini";
 export const GROQ_MODELS = [
-  { id: "llama-3.3-70b-versatile", label: "Groq: Llama 3.3 70B Versatile (Free Tier)" },
+  { id: "llama-3.3-70b-versatile", label: "Groq: Llama 3.3 70B Versatile" },
   { id: "llama-3.1-8b-instant", label: "Groq: Llama 3.1 8B Instant (Ultra Fast)" },
   { id: "qwen/qwen3-32b", label: "Groq: Qwen 3 32B" },
 ];
@@ -246,7 +251,6 @@ export class UnifiedAIEngine {
     this.webllmEngine = null;
     this.loadedWebllmModel = null;
     this.webllmLoadingPromise = null;
-    this.onTrialUpdate = null;
   }
 
   setBackendAvailable(available) {
@@ -330,7 +334,15 @@ export class UnifiedAIEngine {
       }
       return data;
     }
-    if (provider === "groq") {
+    if (provider === "anthropic") {
+      return this.callAnthropic({
+        apiKey,
+        model: model || ANTHROPIC_DEFAULT_MODEL,
+        messages: [{ role: "user", content: "Reply OK" }],
+        maxTokens: 16,
+      });
+    }
+    if (provider !== "gemini") {
       return this.callOpenAICompat({
         apiKey,
         endpointUrl,
@@ -346,9 +358,55 @@ export class UnifiedAIEngine {
     });
   }
 
+  async callAnthropic({
+    apiKey,
+    model,
+    messages,
+    systemInstruction,
+    temperature = 0.7,
+    maxTokens = 2048,
+  }) {
+    const key = (apiKey || "").trim();
+    if (!key) throw new Error("Please enter your Anthropic API key.");
+
+    const payload = {
+      model,
+      messages,
+      max_tokens: Math.max(1, Number(maxTokens) || 2048),
+      temperature,
+    };
+    if (systemInstruction) payload.system = systemInstruction;
+
+    const startedAt = performance.now();
+    const isDirect = !this.backendAvailable;
+    const res = await fetch(isDirect ? "https://api.anthropic.com/v1/messages" : "/api/anthropic", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "x-api-key": key,
+        "anthropic-version": "2023-06-01",
+        ...(isDirect ? { "anthropic-dangerous-direct-browser-access": "true" } : {}),
+      },
+      body: JSON.stringify(isDirect ? payload : { ...payload, apiKey: key }),
+    });
+    const data = await safeJson(res);
+    if (!res.ok) {
+      throw new Error(data.error?.message || data.error || `HTTP ${res.status}`);
+    }
+
+    const text = isDirect
+      ? (data.content || []).filter((block) => block.type === "text").map((block) => block.text).join("").trim()
+      : String(data.text || "").trim();
+    if (!text) throw new Error("Anthropic returned an empty response.");
+    return {
+      text,
+      model: data.model || model,
+      latencyMs: Math.round(performance.now() - startedAt),
+    };
+  }
+
   async callGemini({
     apiKey,
-    trialToken = "",
     model,
     contents,
     systemInstruction,
@@ -359,7 +417,6 @@ export class UnifiedAIEngine {
   }) {
     const payload = {
       apiKey: (apiKey || "").trim(),
-      trialToken: (trialToken || "").trim(),
       model,
       contents,
       systemInstruction,
@@ -382,16 +439,13 @@ export class UnifiedAIEngine {
         err.retryAfterSec = data.retryAfterSec || null;
         throw err;
       }
-      if (data.trial && this.onTrialUpdate) {
-        this.onTrialUpdate(data.trial);
-      }
       return data;
     }
 
     // Direct browser mode (static hosting)
     const key = payload.apiKey;
     if (!key) {
-      throw new Error("No Gemini API key configured. Open API Key settings to add yours.");
+      throw new Error("No Gemini API key configured. Open API settings to add yours.");
     }
     const requested = (model || "gemini-2.5-flash-lite").replace(/^models\//, "");
     let candidates = [requested, ...GEMINI_FALLBACK_MODELS.filter((m) => m !== requested)];
@@ -451,7 +505,6 @@ export class UnifiedAIEngine {
 
   async callOpenAICompat({
     apiKey,
-    trialToken = "",
     endpointUrl,
     model,
     messages,
@@ -460,9 +513,8 @@ export class UnifiedAIEngine {
     jsonMode = false,
   }) {
     const key = (apiKey || "").trim();
-    const trlTok = (trialToken || "").trim();
-    if (!key && !(this.backendAvailable && trlTok)) {
-      throw new Error("Please enter your Groq / OpenAI-compatible API key.");
+    if (!key) {
+      throw new Error("Please enter the selected provider API key.");
     }
     const url = (endpointUrl || GROQ_DEFAULT_URL).trim();
 
@@ -472,7 +524,6 @@ export class UnifiedAIEngine {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           apiKey: key,
-          trialToken: trlTok,
           endpointUrl: url,
           model,
           messages,
@@ -487,9 +538,6 @@ export class UnifiedAIEngine {
         err.status = res.status;
         err.retryAfterSec = data.retryAfterSec || null;
         throw err;
-      }
-      if (data.trial && this.onTrialUpdate) {
-        this.onTrialUpdate(data.trial);
       }
       return data;
     }
@@ -601,14 +649,25 @@ export class UnifiedAIEngine {
     let latencyMs = 0;
     let groundingSources = [];
 
-    if (apiConfig.cloudProvider === "groq") {
+    if (apiConfig.cloudProvider === "anthropic") {
+      const res = await this.callAnthropic({
+        apiKey: apiConfig.apiKey,
+        model: apiConfig.model,
+        messages: [{ role: "user", content: prompt }],
+        systemInstruction: "You simulate multi-perspective human discussions. Return ONLY strictly valid JSON.",
+        temperature: 0.9,
+        maxTokens: maxOutputTokens,
+      });
+      rawText = res.text;
+      usedModel = res.model;
+      latencyMs = res.latencyMs;
+    } else if (apiConfig.cloudProvider !== "gemini") {
       const groqPrompt =
         prompt + `\n\nWrap the array in a JSON object like {"turns": [...]} or return a raw JSON array.`;
       const res = await this.callOpenAICompat({
-        apiKey: apiConfig.groqKey,
-        trialToken: apiConfig.trialToken,
-        endpointUrl: apiConfig.groqEndpoint,
-        model: apiConfig.groqModel || GROQ_MODELS[0].id,
+        apiKey: apiConfig.apiKey,
+        endpointUrl: apiConfig.endpointUrl,
+        model: apiConfig.model,
         messages: [
           { role: "system", content: "You simulate multi-perspective human discussions and output strictly valid JSON." },
           { role: "user", content: groqPrompt },
@@ -622,9 +681,8 @@ export class UnifiedAIEngine {
       latencyMs = res.latencyMs;
     } else {
       const res = await this.callGemini({
-        apiKey: apiConfig.geminiKey,
-        trialToken: apiConfig.trialToken,
-        model: apiConfig.batchedGeminiModel || "gemini-2.5-flash-lite",
+        apiKey: apiConfig.apiKey,
+        model: apiConfig.model || "gemini-2.5-flash-lite",
         contents: [{ role: "user", parts: [{ text: prompt }] }],
         systemInstruction: "You simulate multi-perspective human discussions. Return ONLY strictly valid JSON.",
         temperature: 0.95,
@@ -680,12 +738,23 @@ export class UnifiedAIEngine {
         return { text: reply.choices?.[0]?.message?.content || "", groundingSources: [] };
       }
 
-      if (apiConfig.cloudProvider === "groq") {
+      if (apiConfig.cloudProvider === "anthropic") {
+        const res = await this.callAnthropic({
+          apiKey: apiConfig.apiKey,
+          model: apiConfig.model,
+          messages: [{ role: "user", content: userPrompt }],
+          systemInstruction: "You are a sharp decision strategist and analyst. Output strictly valid JSON only.",
+          temperature: temp,
+          maxTokens: 2400,
+        });
+        return { text: res.text, groundingSources: [] };
+      }
+
+      if (apiConfig.cloudProvider !== "gemini") {
         const res = await this.callOpenAICompat({
-          apiKey: apiConfig.groqKey,
-          trialToken: apiConfig.trialToken,
-          endpointUrl: apiConfig.groqEndpoint,
-          model: apiConfig.groqModel || GROQ_MODELS[0].id,
+          apiKey: apiConfig.apiKey,
+          endpointUrl: apiConfig.endpointUrl,
+          model: apiConfig.model,
           messages: [
             { role: "system", content: "You are a sharp decision strategist and analyst. Output strictly valid JSON only." },
             { role: "user", content: userPrompt },
@@ -698,9 +767,8 @@ export class UnifiedAIEngine {
       }
 
       const res = await this.callGemini({
-        apiKey: apiConfig.geminiKey,
-        trialToken: apiConfig.trialToken,
-        model: apiConfig.batchedGeminiModel || "gemini-2.5-flash-lite",
+        apiKey: apiConfig.apiKey,
+        model: apiConfig.model || "gemini-2.5-flash-lite",
         contents: [{ role: "user", parts: [{ text: userPrompt }] }],
         systemInstruction: "You are a sharp decision strategist and analyst. Output valid JSON only.",
         temperature: temp,
@@ -750,12 +818,22 @@ export class UnifiedAIEngine {
       };
     }
 
-    if (apiConfig.cloudProvider === "groq") {
+    if (apiConfig.cloudProvider === "anthropic") {
+      return this.callAnthropic({
+        apiKey: apiConfig.apiKey,
+        model: apiConfig.model,
+        messages: [{ role: "user", content: prompt }],
+        systemInstruction,
+        temperature: 0.8,
+        maxTokens: 1024,
+      });
+    }
+
+    if (apiConfig.cloudProvider !== "gemini") {
       return this.callOpenAICompat({
-        apiKey: apiConfig.groqKey,
-        trialToken: apiConfig.trialToken,
-        endpointUrl: apiConfig.groqEndpoint,
-        model: apiConfig.groqModel || GROQ_MODELS[0].id,
+        apiKey: apiConfig.apiKey,
+        endpointUrl: apiConfig.endpointUrl,
+        model: apiConfig.model,
         messages: [
           { role: "system", content: systemInstruction },
           { role: "user", content: prompt },
@@ -766,9 +844,8 @@ export class UnifiedAIEngine {
     }
 
     return this.callGemini({
-      apiKey: apiConfig.geminiKey,
-      trialToken: apiConfig.trialToken,
-      model: apiConfig.batchedGeminiModel || "gemini-2.5-flash-lite",
+      apiKey: apiConfig.apiKey,
+      model: apiConfig.model || "gemini-2.5-flash-lite",
       contents: [{ role: "user", parts: [{ text: prompt }] }],
       systemInstruction,
       temperature: 0.85,

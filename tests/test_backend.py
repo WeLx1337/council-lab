@@ -190,10 +190,55 @@ class HTTPIntegrationTests(unittest.TestCase):
         self.assertTrue(call_gemini.call_args.kwargs["use_google_search"])
         self.assertEqual(json.loads(raw)["groundingSources"], sources)
 
+    def test_anthropic_and_openai_compatible_proxy_routes(self) -> None:
+        anthropic_result = {"text": "OK", "model": "claude-haiku-5-5", "latencyMs": 1}
+        with patch("backend.handler.call_anthropic_rest", return_value=anthropic_result) as call_anthropic:
+            status, _, raw = invoke_handler("POST", "/api/anthropic", {
+                "apiKey": "anthropic-test-key",
+                "model": "claude-haiku-5-5",
+                "messages": [{"role": "user", "content": "Reply OK"}],
+                "system": "Be concise.",
+                "max_tokens": 16,
+            })
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(raw), anthropic_result)
+        self.assertEqual(call_anthropic.call_args.kwargs["system_instruction"], "Be concise.")
+
+        with patch("backend.handler.call_openai_compat_rest", return_value={
+            "text": "OK",
+            "model": "gpt-4.1-mini",
+            "latencyMs": 1,
+        }) as call_compatible:
+            status, _, raw = invoke_handler("POST", "/api/openai-compat", {
+                "apiKey": "openai-test-key",
+                "endpointUrl": "https://api.openai.com/v1/chat/completions",
+                "model": "gpt-4.1-mini",
+                "messages": [{"role": "user", "content": "Reply OK"}],
+            })
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(raw)["text"], "OK")
+        self.assertEqual(
+            call_compatible.call_args.kwargs["endpoint_url"],
+            "https://api.openai.com/v1/chat/completions",
+        )
+
+    def test_guest_api_trials_are_disabled_by_default_and_hidden_from_ui(self) -> None:
+        self.assertFalse(config.ALLOW_GUEST_TRIAL)
+        root_dir = Path(__file__).resolve().parent.parent
+        app_js = (root_dir / "static" / "app.js").read_text(encoding="utf-8")
+        html = (root_dir / "static" / "index.html").read_text(encoding="utf-8")
+        self.assertNotIn("/api/trial/", app_js)
+        self.assertNotIn("Free Session", html)
+        self.assertIn("webllmPerformanceWarning", html)
+        self.assertIn("apiCostWarning", html)
+        for provider in ("openai", "openrouter", "anthropic"):
+            self.assertIn(f'value="{provider}"', html)
+
     def test_security_headers_csp_and_static_gzip(self) -> None:
         status, hdrs, raw = invoke_handler("GET", "/aiEngine.js", headers={"Accept-Encoding": "gzip"})
         self.assertEqual(status, 200)
         self.assertIn("content-security-policy", hdrs)
+        self.assertIn("https://api.anthropic.com", hdrs["content-security-policy"])
         self.assertEqual(hdrs.get("cache-control"), "no-cache")
         self.assertEqual(hdrs.get("content-encoding"), "gzip")
         decompressed = gzip.decompress(raw).decode("utf-8")
