@@ -9,6 +9,7 @@ import json
 import socket
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest.mock import patch
 
@@ -156,6 +157,40 @@ class GeminiGroundingTests(unittest.TestCase):
             extract_gemini_grounding_sources({"candidates": response_data["candidates"]}),
             result["groundingSources"],
         )
+
+    def test_deprecated_gemini_2_0_flash_removed_and_primary_error_preserved(self) -> None:
+        self.assertNotIn("gemini-2.0-flash", config.FALLBACK_MODELS)
+        for rel in ("static/aiEngine.js", "static/state.js", "functions/api/[[path]].js"):
+            txt = (Path(__file__).resolve().parent.parent / rel).read_text(encoding="utf-8")
+            self.assertNotIn("gemini-2.0-flash", txt, f"Deprecated model ID in {rel}")
+
+        def fake_urlopen(req, timeout=25.0):
+            model = req.full_url.split("/models/")[1].split(":")[0]
+            if model == "gemini-3.1-flash-lite":
+                raise urllib.error.HTTPError(
+                    req.full_url,
+                    429,
+                    "Too Many Requests",
+                    {},
+                    io.BytesIO(b'{"error":{"message":"Quota exceeded for gemini-3.1-flash-lite"}}'),
+                )
+            raise urllib.error.HTTPError(
+                req.full_url,
+                429,
+                "Too Many Requests",
+                {},
+                io.BytesIO(f'{{"error":{{"message":"Quota exceeded for {model}"}}}}'.encode("utf-8")),
+            )
+
+        with patch("backend.llm_proxy.urllib.request.urlopen", side_effect=fake_urlopen):
+            with self.assertRaises(security.UpstreamAPIError) as ctx:
+                call_gemini_rest(
+                    api_key="test-key",
+                    model="gemini-3.1-flash-lite",
+                    contents=[{"role": "user", "parts": [{"text": "Hi"}]}],
+                    budget_sec=10,
+                )
+        self.assertIn("gemini-3.1-flash-lite", str(ctx.exception))
 
 
 class HTTPIntegrationTests(unittest.TestCase):

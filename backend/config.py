@@ -89,7 +89,6 @@ ALLOWED_METRIC_EVENTS = {
 CURATED_MODELS = [
     ("gemini-2.5-flash-lite", "Gemini 2.5 Flash Lite (Fast & Cost-Efficient)"),
     ("gemini-2.5-flash", "Gemini 2.5 Flash (High Reasoning)"),
-    ("gemini-2.0-flash", "Gemini 2.0 Flash (Secondary Fallback)"),
 ]
 
 FALLBACK_MODELS = [m_id for m_id, _ in CURATED_MODELS]
